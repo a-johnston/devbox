@@ -179,6 +179,8 @@ class App:
             {
                 "files": files,
                 "runtime": (ASSETS / "runtime/Containerfile").read_text(),
+                # A profile's install steps (e.g. an added ACP adapter) must not reuse an old image.
+                "harness": (harness.directory / "Containerfile").read_text() if harness else None,
                 "args": args,
                 "platform": host_platform(),
                 "ownership": self.image_owner,

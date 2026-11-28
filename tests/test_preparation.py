@@ -206,3 +206,13 @@ def test_unsupported_host_fails_before_building(
         App(engine, Store(tmp_path / "state"), FakeGit()).new(project, harness, no_config=True)
     assert engine.builds == []
     assert engine.build_scopes == 0
+
+
+def test_harness_install_steps_select_a_new_prepared_image(project: Project, harness: Harness, tmp_path: Path) -> None:
+    app = App(FakeEngine(), Store(tmp_path / "state"), FakeGit())
+    changed = tmp_path / "changed"
+    changed.mkdir()
+    (changed / "Containerfile").write_text((harness.directory / "Containerfile").read_text() + "RUN true\n")
+    before = app._prepared_image(project, harness, {}, {})
+    assert app._prepared_image(project, replace(harness, directory=changed), {}, {}) != before
+    assert app._prepared_image(project, harness, {}, {}) == before

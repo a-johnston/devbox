@@ -61,6 +61,7 @@ def test_installed_devbox_entry_point() -> None:
                 project=Path("."),
                 no_config=False,
                 detach=False,
+                no_launch=False,
                 allow_root=False,
                 environment=None,
                 no_workspace=False,
@@ -165,7 +166,7 @@ def test_new_dispatch_creates_and_optionally_attaches(
     if allow_root:
         argv.append("--allow-root")
     dispatch(parser().parse_args([*argv, *(["--detach"] if detach else [])]), app)
-    create.assert_called_once_with(project, harness, no_config=True, allow_root=allow_root)
+    create.assert_called_once_with(project, harness, no_config=True, allow_root=allow_root, launch=True)
     assert terminal.call_count == (0 if detach else 1)
     assert attach.call_args_list == ([] if detach else [((container,), {})])
 

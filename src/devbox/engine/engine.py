@@ -316,20 +316,37 @@ class Engine(ABC):
 
     def connect(self, id: str, *args: str, cwd: str | None = None) -> None:
         """Replace the wrapper; detaching the tmux client returns to the host shell."""
+        self.exec_attached(id, *args, cwd=cwd, tty=True)
+
+    def exec_attached(
+        self,
+        id: str,
+        *args: str,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        tty: bool = False,
+    ) -> None:
+        """Replace this process with a guest command on its stdio, so its exit status is ours.
+
+        Without a TTY the streams stay byte-clean for protocols such as ACP. Named variables
+        are inherited from this process, keeping values out of arguments."""
         executable = shutil.which(self.executable)
         if executable is None:
             raise DevboxError(self.install_hint)
         # Do not leak the outer tmux socket/name into the inner client.
-        env = dict(os.environ)
-        env.pop("TMUX", None)
-        # Describe the host terminal, unless the guest lacks its terminfo (e.g. xterm-ghostty).
-        flags = ["--env", "TERM"] if env.get("TERM") else []
+        environment = dict(os.environ)
+        environment.pop("TMUX", None)
+        flags = []
+        if tty:
+            # Describe the host terminal, unless the guest lacks its terminfo (e.g. xterm-ghostty).
+            flags += ["--env", "TERM"] if environment.get("TERM") else []
+            args = ("sh", "-c", TERMINAL, "sh", *args)
+        for name, value in (env or {}).items():
+            flags += ["--env", name]
+            environment[name] = value
         flags += ["--workdir", cwd] if cwd else []
-        os.execvpe(
-            executable,
-            [executable, "exec", "-it", "--user", "agent", *flags, id, "sh", "-c", TERMINAL, "sh"] + list(args),
-            env,
-        )
+        mode = "-it" if tty else "--interactive"
+        os.execvpe(executable, [executable, "exec", mode, "--user", "agent", *flags, id, *args], environment)
 
 
 def backend_name() -> str:

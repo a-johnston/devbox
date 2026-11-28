@@ -145,6 +145,31 @@ def test_connect_replaces_process_and_strips_outer_tmux(monkeypatch: pytest.Monk
     assert env.get("TERM") == term
 
 
+def test_exec_attached_without_tty_keeps_streams_clean_and_values_out_of_argv(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setattr("shutil.which", lambda name: "/bin/container")
+    monkeypatch.setattr(os, "execvpe", lambda *a: calls.append(a))
+    AppleEngine().exec_attached("ours", "claude-agent-acp", cwd="/workspace/p", env={"TOKEN": "secret"})
+    _, argv, env = calls[0]
+    # No TTY or terminal wrapper: the guest command's stdio is the protocol stream.
+    assert argv == [
+        "/bin/container",
+        "exec",
+        "--interactive",
+        "--user",
+        "agent",
+        "--env",
+        "TOKEN",
+        "--workdir",
+        "/workspace/p",
+        "ours",
+        "claude-agent-acp",
+    ]
+    assert "secret" not in argv
+    assert env["TOKEN"] == "secret"
+
+
 @pytest.mark.parametrize(
     ("term", "expected"),
     [

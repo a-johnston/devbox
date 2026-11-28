@@ -224,6 +224,8 @@ class Harness:
     secrets: tuple[str, ...] = ()
     shared_dirs: dict[str, str] = field(default_factory=dict)
     continue_args: tuple[str, ...] = ()
+    # An Agent Client Protocol server over stdio, for coordinators driving the harness.
+    acp_command: tuple[str, ...] = ()
 
     @classmethod
     def load(cls, directory: Path) -> Harness:
@@ -280,6 +282,7 @@ class Harness:
             tuple(environment({name: "" for name in strings(data.get("secrets", []), "secrets")})),
             shared,
             continuation,
+            strings(data.get("acp_command", []), "acp_command"),
         )
 
     def hook(self, name: str) -> Callable[..., Any] | None:

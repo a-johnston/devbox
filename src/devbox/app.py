@@ -289,12 +289,18 @@ class App:
         session: Session | None = None,
         from_instance: bool = False,
         allow_root: bool = False,
+        launch: bool = True,
     ) -> str:
         """from_instance clones the forked session's instance instead of the host checkout.
 
         allow_root grants passwordless sudo on supporting backends.
         It is an explicit instance policy, never inherited from a forked session.
+
+        launch=False prepares the harness (image, config, credentials) without starting it,
+        leaving the instance to a coordinator through acp or exec rather than attach.
         """
+        if not launch and (not harness or session):
+            raise DevboxError("Only a new harness conversation can be created without launching")
         if allow_root:
             self.engine.require_root_support()
         if (project.checkout and self.store.root.is_relative_to(project.root)) or self.store.root.is_relative_to(project.context):
@@ -417,6 +423,9 @@ class App:
                 "secrets": list(harness.secrets),
                 "no_config": no_config,
                 "initial_session": initial_session,
+                "acp_command": list(harness.acp_command),
+                # False: a coordinator owns the harness; attach must not start a second writer.
+                "interactive": launch,
             }
             if harness
             else None,
@@ -451,7 +460,7 @@ class App:
                     flush=True,
                 )
                 self.engine.enable_root(id)
-            if harness:
+            if harness and launch:
                 self._start_harness(
                     id,
                     str(project.workdir),
@@ -482,6 +491,12 @@ class App:
             fcntl.flock(lock, fcntl.LOCK_EX)
             metadata = self.store.metadata(container.id)
             launch = metadata.get("launch")
+            if launch is not None and not launch.get("interactive", True):
+                # Recovery would continue the coordinator's latest transcript beside it.
+                raise DevboxError(
+                    f"{container.id} was created without launching its harness; use devbox acp, exec or shell, "
+                    "or devbox fork to continue one of its conversations interactively"
+                )
             if launch is None:
                 # Older instances have no saved launch policy. Do not guess one
                 # from today's profile, which may have changed since creation.
@@ -554,6 +569,36 @@ class App:
             raise DevboxError(f"{container.id} is stopped")
         metadata = self.store.metadata(container.id)
         self.engine.connect(container.id, "/bin/bash", cwd=metadata.get("workdir", metadata["project"]))
+
+    def exec_command(self, container: Container, command: Sequence[str], *, tty: bool = False) -> None:
+        """Run a guest command as the agent user in the working directory. No credentials."""
+        if container.state != "running":
+            raise DevboxError(f"{container.id} is stopped")
+        if not command:
+            raise DevboxError("exec needs a command")
+        metadata = self.store.metadata(container.id)
+        self.engine.exec_attached(container.id, *command, cwd=metadata.get("workdir", metadata["project"]), tty=tty)
+
+    def acp(self, container: Container) -> None:
+        """Serve the harness's Agent Client Protocol on stdio, with its saved launch policy."""
+        if container.state != "running":
+            raise DevboxError(f"{container.id} is stopped")
+        metadata = self.store.metadata(container.id)
+        launch = metadata.get("launch")
+        if launch is None:
+            raise DevboxError(f"{container.id} has no harness")
+        if "acp_command" not in launch:
+            # As with recovery, never adopt today's profile for an instance created before it.
+            raise DevboxError(f"{container.id} was created before ACP support; create a new instance")
+        if not launch["acp_command"]:
+            raise DevboxError(f"{metadata['harness']} has no acp_command")
+        names = () if launch["no_config"] else launch["secrets"]
+        self.engine.exec_attached(
+            container.id,
+            *launch["acp_command"],
+            cwd=metadata["workdir"],
+            env=environment_secrets(names),
+        )
 
     def _clone(self, project: Project, target: Path, previous: str | None) -> tuple[str | None, str, str]:
         """Return the host branch and commit the work started from, and what is checked out."""

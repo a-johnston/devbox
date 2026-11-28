@@ -7,3 +7,9 @@ ARG HARNESS_VERSION=2.1.304
 # The postinstall script selects the native binary for this platform.
 RUN npm install -g @anthropic-ai/claude-code@${HARNESS_VERSION} \
     && rm -rf /root/.npm
+# ACP adapter for `devbox acp`. It drives the claude installed above (CLAUDE_CODE_EXECUTABLE in
+# the profile), so drop its SDK's bundled platform binary (~380MB): npm -g ignores --omit=optional.
+ARG ACP_VERSION=0.113.0
+RUN npm install -g @agentclientprotocol/claude-agent-acp@${ACP_VERSION} \
+    && rm -rf "$(npm root -g)/@agentclientprotocol/claude-agent-acp/node_modules/@anthropic-ai/claude-agent-sdk-"* \
+    && rm -rf /root/.npm

@@ -4,6 +4,8 @@ command = ["claude", "--dangerously-skip-permissions", "--append-system-prompt-f
 # Claude resumes by ID; always fork, so the source session never has two writers.
 resume_args = ["--resume", "{session_id}", "--fork-session"]
 continue_args = ["--resume", "{session_id}"]
+# Clients choose the permission mode and system prompt per session over ACP.
+acp_command = ["claude-agent-acp"]
 state_dir = ".claude"
 session_dir = ".claude/projects"
 # Top-level transcripts only, not subagent transcripts nested beside them.
@@ -27,6 +29,8 @@ CLAUDE_CONFIG_DIR = "/home/agent/.claude"
 CLAUDE_SECURESTORAGE_CONFIG_DIR = "/home/agent/.devbox/claude-auth/credentials"
 # The image's install is root-owned; it follows the host version on the next launch instead.
 DISABLE_AUTOUPDATER = "1"
+# The ACP adapter drives the host-matched install rather than its SDK's bundled copy.
+CLAUDE_CODE_EXECUTABLE = "/usr/local/bin/claude"
 
 [shared_dirs]
 auth = ".devbox/claude-auth"

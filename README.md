@@ -22,7 +22,7 @@ uv tool install --editable .
 
 ```sh
 devbox new [{pi,claude,shell}] [--project project] [--allow-root]  # project defaults to .
-# Optional: --environment <preset> --no-workspace --no-config --detach
+# Optional: --environment <preset> --no-workspace --no-config --detach --no-launch
 devbox review [id] [branch]                       # fetch, pick a branch, and show its diff
 devbox land [id] [branch]                         # fetch, rebase onto the current host branch, ff-merge
 
@@ -32,6 +32,8 @@ devbox put id path ...                            # copy host files into the ins
 devbox get id [path ...]                          # copy files from its /devbox/outbox (or any path)
 devbox attach [id]                                # attach to the harness (recovering it if needed), or open a shell
 devbox shell [id]                                 # attach to an existing instance in a non-root bash shell
+devbox exec id [-t] [--] command ...              # run a command as the agent in the instance's working directory
+devbox acp id                                     # serve the instance's harness over ACP on stdio
 
 devbox ls                                         # list running and stopped managed containers
 devbox sessions                                   # list saved conversations, including removed containers
@@ -192,6 +194,28 @@ Keep the host kernel and runtime patched. Prefer VM isolation or a disposable de
 hostile workloads or sensitive hosts. Guest root does not gain general access to unmounted host files or host-root
 privileges; it can still damage mounted files accessible to the mapped host account, and chown can leave files
 owned by subordinate UIDs that complicate cleanup.
+
+### Coordinated instances
+
+A coordinator (an orchestrator driving agents programmatically) can own an instance's harness instead of a terminal:
+
+```sh
+devbox new claude --no-launch      # prepare image, config and credentials; start nothing
+devbox acp blue                    # Agent Client Protocol on stdio, for the coordinator to spawn
+devbox exec blue git rev-parse HEAD
+```
+
+`devbox acp` runs the profile's `acp_command` as the agent user in the working directory, with the harness's
+declared secrets forwarded only to that process, like the interactive launch. Its stdio is the protocol stream: there
+is no picker or terminal, and its exit status is the server's. The command and secret names are saved when the instance
+is created; instances created before ACP support must be recreated. The client chooses each session's permission mode
+and system prompt; devbox's instructions are at `/home/agent/.devbox/environment.md` for it to append. ACP sessions
+are saved conversations like any other, so `devbox sessions` lists them and `devbox fork` continues one interactively.
+`attach` refuses `--no-launch` instances, since recovering the harness would continue the coordinator's latest
+transcript beside it.
+
+`devbox exec` runs any command the same way, without credentials; `-t` allocates a terminal. Neither opens a path
+from the guest to the host: tools the coordinator serves to the agent need their own route into the container.
 
 ## Fetch, Review, and Land
 

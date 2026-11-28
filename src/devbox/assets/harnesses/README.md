@@ -27,6 +27,7 @@ runs on the host. Install only profiles you trust.
 | `session_glob` | no | Conversation files under `session_dir` (default `**/*.jsonl`). The first line must be JSON; its `id`, or else the file name, is the session ID. |
 | `resume_args` | no | Arguments appended to `command` by `devbox fork` to resume a forked copy of a saved session. Use `{session}` (the snapshot's guest path) or `{session_id}`. Omit if the harness cannot fork saved history. |
 | `continue_args` | no | Arguments appended to `command` when `attach` recovers an exited harness in the same instance. Use `{session}` (the existing transcript's guest path) or `{session_id}`. Must continue in place, without forking. If omitted, recovery with saved history fails rather than silently starting fresh. |
+| `acp_command` | no | An [Agent Client Protocol](https://agentclientprotocol.com) server over stdio, run by `devbox acp` in the project directory with the harness's secrets. Install it in the Containerfile. Omit if the harness has no ACP adapter. |
 | `seed_dir` | yes | Host config directory to copy from, such as `~/.pi/agent`. Never mounted. |
 | `seed_files` | no | Files copied from `seed_dir` into `state_dir` per instance (symlinks are skipped). |
 | `prepared_dirs` | no | Directories, relative to `/home/agent`, prepared at build time under `/opt/devbox/prepared/` and linked into each home, e.g. installed packages. |

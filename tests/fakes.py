@@ -86,6 +86,15 @@ class ExecRequest:
     input: str | None = None
 
 
+@dataclass(frozen=True)
+class AttachedRequest:
+    id: str
+    args: tuple[str, ...]
+    cwd: str | None
+    env: dict[str, str] | None
+    tty: bool
+
+
 class FakeEngine(Engine):
     name = backend_name()
 
@@ -94,6 +103,7 @@ class FakeEngine(Engine):
         self.runs: list[RunSpec] = []
         self.execs: list[ExecRequest] = []
         self.connections: list[tuple[str, tuple[str, ...], str | None]] = []
+        self.attached: list[AttachedRequest] = []
         self.removed: list[str] = []
         self.root_enabled: list[str] = []
         self.rows: list[Container] = []
@@ -178,6 +188,16 @@ class FakeEngine(Engine):
 
     def connect(self, id: str, *args: str, cwd: str | None = None) -> None:
         self.connections.append((id, args, cwd))
+
+    def exec_attached(
+        self,
+        id: str,
+        *args: str,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        tty: bool = False,
+    ) -> None:
+        self.attached.append(AttachedRequest(id, args, cwd, env, tty))
 
     def remove(self, id: str) -> None:
         self.removed.append(id)

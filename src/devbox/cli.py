@@ -177,6 +177,11 @@ cli = CliCommands()
 @arg("--project", type=Path, default=Path("."))
 @arg("--no-config", action="store_true", help="Do not import host config/packages/credentials or mount shared harness state")
 @arg("--detach", action="store_true", help="Create without attaching")
+@arg(
+    "--no-launch",
+    action="store_true",
+    help="Prepare the harness without starting it, for devbox acp or exec (implies --detach)",
+)
 @arg("--allow-root", action="store_true", help="Allow guest sudo (Podman: shared kernel, reduced hardening)")
 def _new(
     app: App,
@@ -185,15 +190,19 @@ def _new(
     project: Path,
     no_config: bool,
     detach: bool,
+    no_launch: bool,
     allow_root: bool,
     environment: str | None,
     no_workspace: bool,
 ) -> None:
+    if no_launch and harness == "shell":
+        raise DevboxError("--no-launch needs a harness; shell instances never launch one")
+    detach = detach or no_launch
     selected_harness = None if harness == "shell" else get_harness(harness)
     selected_project = Project.discover(project, workspace=not no_workspace, environment_name=environment)
     if not detach:
         require_terminal()
-    id = app.new(selected_project, selected_harness, no_config=no_config, allow_root=allow_root)
+    id = app.new(selected_project, selected_harness, no_config=no_config, allow_root=allow_root, launch=not no_launch)
     if not detach:
         app.attach(next(c for c in app.engine.containers() if c.id == id))
 
@@ -233,6 +242,24 @@ def _shell(app: App, *, id: str | None) -> None:
     container = match(_containers(app, running=True), id, "Containers", lambda c: c.id, container_label)
     require_terminal()
     app.shell(container)
+
+
+@cli.command("exec", help="Run a command as the agent in a running instance's working directory")
+@arg("id", help="Container ID", completer=complete_ids())
+@arg("-t", "--tty", action="store_true", help="Allocate a terminal (stdin is always attached)")
+@arg("command", nargs=argparse.REMAINDER, help="Command and arguments; precede with -- if they start with -")
+def _exec(app: App, *, id: str, tty: bool, command: list[str]) -> None:
+    container = match(_containers(app, running=True), id, "Containers", lambda c: c.id, container_label)
+    if tty:
+        require_terminal()
+    app.exec_command(container, command[1:] if command[:1] == ["--"] else command, tty=tty)
+
+
+@cli.command("acp", help="Serve a running instance's harness over the Agent Client Protocol on stdio")
+# Always explicit: stdio is the protocol stream, so there is no picker.
+@arg("id", help="Container ID", completer=complete_ids())
+def _acp(app: App, *, id: str) -> None:
+    app.acp(match(_containers(app, running=True), id, "Containers", lambda c: c.id, container_label))
 
 
 def _selected_containers(app: App, ids: list[str]) -> list[Container]:

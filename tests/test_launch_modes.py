@@ -208,7 +208,7 @@ def test_shell_cli_resolves_environment_without_loading_a_harness(
         **({"environment_name": "ubuntu", "workspace": False} if command == "new" else {"environment_name": "ubuntu"}),
     )
     operation.assert_called_once_with(
-        project, None, **({"no_config": False, "allow_root": False} if command == "new" else {"no_config": False})
+        project, None, **({"no_config": False, "allow_root": False, "launch": True} if command == "new" else {"no_config": False})
     )
 
 

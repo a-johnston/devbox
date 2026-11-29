@@ -13,3 +13,7 @@ ARG ACP_VERSION=0.113.0
 RUN npm install -g @agentclientprotocol/claude-agent-acp@${ACP_VERSION} \
     && rm -rf "$(npm root -g)/@agentclientprotocol/claude-agent-acp/node_modules/@anthropic-ai/claude-agent-sdk-"* \
     && rm -rf /root/.npm
+# Relay for `devbox acp`: starts claude-agent-acp with devbox's instructions added to every session.
+COPY acp-wrapper.mjs /usr/local/lib/devbox/claude-acp.mjs
+RUN chmod 755 /usr/local/lib/devbox/claude-acp.mjs \
+    && ln -s /usr/local/lib/devbox/claude-acp.mjs /usr/local/bin/devbox-claude-acp

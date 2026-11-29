@@ -126,9 +126,16 @@ def test_exec_runs_in_the_workdir_without_credentials(
 
 def test_claude_profile_serves_acp_with_the_host_matched_install() -> None:
     claude = Harness.load(ASSETS / "harnesses/claude")
-    assert claude.acp_command == ("claude-agent-acp",)
+    # The adapter has no flag for devbox's instructions; the wrapper injects them into each session.
+    assert claude.acp_command == (
+        "devbox-claude-acp",
+        "--append-system-prompt",
+        "/home/agent/.devbox/environment.md",
+    )
     assert claude.env["CLAUDE_CODE_EXECUTABLE"] == "/usr/local/bin/claude"
-    assert "claude-agent-acp" in (claude.directory / "Containerfile").read_text()
+    containerfile = (claude.directory / "Containerfile").read_text()
+    assert "claude-agent-acp" in containerfile
+    assert "devbox-claude-acp" in containerfile
 
 
 def test_pi_profile_serves_acp_through_the_shared_auth_launcher() -> None:

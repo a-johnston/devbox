@@ -208,9 +208,11 @@ devbox exec blue git rev-parse HEAD
 `devbox acp` runs the profile's `acp_command` as the agent user in the working directory, with the harness's
 declared secrets forwarded only to that process, like the interactive launch. Its stdio is the protocol stream: there
 is no picker or terminal, and its exit status is the server's. The command and secret names are saved when the instance
-is created; instances created before ACP support must be recreated. Claude uses `claude-agent-acp`: the client chooses
-each session's permission mode and system prompt, and devbox's instructions are at `/home/agent/.devbox/environment.md`
-for it to append. Pi uses devbox's own launcher (`devbox-pi --acp`, see [its notes](src/devbox/assets/harnesses/pi/README.md)),
+is created; instances created before ACP support must be recreated. Claude uses `claude-agent-acp` behind a small relay
+(`devbox-claude-acp`): the client chooses each session's permission mode and system prompt, and the relay adds
+devbox's instructions (`/home/agent/.devbox/environment.md`) to the `systemPrompt` of every `session/new`, `session/load`,
+`session/resume` and `session/fork` request, as an appended block, even after a client's `override`. Everything else
+passes through byte for byte. Pi uses devbox's own launcher (`devbox-pi --acp`, see [its notes](src/devbox/assets/harnesses/pi/README.md)),
 which keeps the shared login, appends those instructions itself and connects the client's MCP servers. ACP sessions
 are saved conversations like any other, so `devbox sessions` lists them and `devbox fork` continues one interactively.
 `attach` refuses `--no-launch` instances, since recovering the harness would continue the coordinator's latest

@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
@@ -142,3 +144,10 @@ def test_new_trusts_project_and_skips_bypass_warning(project: Project, claude: H
     settings = json.loads((state / "settings.json").read_text())
     assert settings["skipDangerousModePermissionPrompt"] is True
     assert settings.get("model") == (None if no_config else "opus")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="ACP wrapper tests require Node.js")
+def test_claude_acp_wrapper() -> None:
+    tests = Path(__file__).parent / "claude/acp-wrapper.test.mjs"
+    result = subprocess.run(["node", "--test", str(tests)], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stdout + result.stderr

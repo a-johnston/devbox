@@ -17,3 +17,13 @@ RUN npm install -g @agentclientprotocol/claude-agent-acp@${ACP_VERSION} \
 COPY acp-wrapper.mjs /usr/local/lib/devbox/claude-acp.mjs
 RUN chmod 755 /usr/local/lib/devbox/claude-acp.mjs \
     && ln -s /usr/local/lib/devbox/claude-acp.mjs /usr/local/bin/devbox-claude-acp
+# Replaced in the build context by hooks.build_files unless --no-config is used.
+COPY claude-marketplaces.txt claude-plugins.txt install-plugins.sh /tmp/
+# Explicit builds refresh plugins; normal launches reuse this image.
+ARG PREPARE_REVISION=initial
+RUN echo "Preparing Claude plugins: ${PREPARE_REVISION}" \
+    && export CLAUDE_CONFIG_DIR=/opt/devbox/prepared/.claude \
+    && mkdir -p "$CLAUDE_CONFIG_DIR/plugins" \
+    && sh /tmp/install-plugins.sh /tmp/claude-marketplaces.txt /tmp/claude-plugins.txt \
+    && rm -rf /tmp/claude-marketplaces.txt /tmp/claude-plugins.txt /tmp/install-plugins.sh /root/.npm \
+    && chown -R agent:agent /opt/devbox/prepared

@@ -11,6 +11,8 @@ state_dir = ".claude"
 session_dir = ".claude/projects"
 # Top-level transcripts only, not subagent transcripts nested beside them.
 session_glob = "*/*.jsonl"
+# Plugins installed at build time from host-enabled remote marketplaces; see hooks.build_files.
+prepared_dirs = [".claude/plugins"]
 version_command = ["claude", "--version"]
 seed_dir = "~/.claude"
 # Never the host login (Keychain or .credentials.json): sharing it would rotate the host's tokens.

@@ -3,6 +3,7 @@ import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import pytest
 
@@ -218,3 +219,57 @@ def test_claude_acp_wrapper() -> None:
     tests = Path(__file__).parent / "claude/acp-wrapper.test.mjs"
     result = subprocess.run(["node", "--test", str(tests)], capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("no_config", [False, True])
+def test_build_context_carries_plugin_lists(
+    project: Project, claude: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_config: bool
+) -> None:
+    write_plugin_config(
+        claude.seed_dir,
+        {"enabledPlugins": {"superpowers@official": True}},
+        {"official": {"source": "github", "repo": "anthropics/claude-plugins-official"}},
+    )
+    engine = FakeEngine()
+    build = engine.build
+    seen = []
+
+    def inspect(tag: str, file: Path, context: Path, args: dict[str, str], **kwargs: Any) -> None:
+        if "PREPARE_REVISION" in args:
+            seen.append((context / "claude-plugins.txt").read_text())
+            assert (context / "claude-marketplaces.txt").is_file()
+            assert not any(p.name in ("settings.json", "known_marketplaces.json") for p in context.rglob("*"))
+        build(tag, file, context, args, **kwargs)
+
+    monkeypatch.setattr(engine, "build", inspect)
+    App(engine, Store(tmp_path / "state"), FakeGit()).build(project, claude, no_config=no_config)
+    assert seen == ["" if no_config else "superpowers@official\n"]
+    assert claude.prepared_dirs == (".claude/plugins",)
+
+
+def test_plugin_install_skips_failures(tmp_path: Path) -> None:
+    bin = tmp_path / "bin"
+    bin.mkdir()
+    log = tmp_path / "calls"
+    fake = bin / "claude"
+    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncase "$*" in *bad*) exit 1;; esac\n')
+    fake.chmod(0o755)
+    (tmp_path / "markets.txt").write_text("bad/market\nhttps://example.com/it's.git\n")
+    (tmp_path / "plugins.txt").write_text("bad@m\ngood@m\n")
+    script = ASSETS / "harnesses/claude/install-plugins.sh"
+    result = subprocess.run(
+        ["sh", str(script), str(tmp_path / "markets.txt"), str(tmp_path / "plugins.txt")],
+        capture_output=True,
+        text=True,
+        env={"PATH": f"{bin}:/usr/bin:/bin"},
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().splitlines() == [
+        "plugin marketplace add bad/market",
+        "plugin marketplace add https://example.com/it's.git",
+        "plugin install bad@m",
+        "plugin install good@m",
+    ]
+    assert "skipped Claude marketplace bad/market" in result.stderr
+    assert "skipped Claude plugin bad@m" in result.stderr

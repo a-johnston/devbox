@@ -289,8 +289,10 @@ other instances, and removing the container removes them.
 ## Config and Credentials
 
 Each instance gets an isolated copy of selected harness settings. Pi installs portable npm/git package
-declarations from host settings. Host-specific settings, local packages and Claude hooks/plugins are omitted.
-Use `--no-config` to skip importing settings/packages/credentials and mounting shared harness state, then
+declarations from host settings, and Claude installs the plugins enabled on the host from GitHub, git or URL
+marketplaces. Both are baked into the prepared image and refreshed by `devbox build`. Host-specific settings,
+local packages and marketplaces, and Claude's hooks, status line, commands, skills and MCP servers are omitted.
+Use `--no-config` to skip importing settings/packages/plugins/credentials and mounting shared harness state, then
 log in independently inside the guest.
 
 Both Pi and Claude instances support a shared login between containers using the same harness. For each harness,

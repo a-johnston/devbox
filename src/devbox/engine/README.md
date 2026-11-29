@@ -16,6 +16,9 @@ around its engine: [apple.py](apple.py) for Apple's `container` and [podman.py](
 - `install_hint`: Error shown when the executable is missing
 - `supports_root`: Defaults to false. Apple and rootless Podman opt in to instance-local sudo; this is a
   capability declaration, **not** a promise of VM isolation. New backends must document their isolation boundary.
+- `attach_wrapper`: Host command prefix for TTY sessions, empty by default. Apple's `container exec -t` leaves
+  the host terminal translating line feeds to CR LF, which breaks tmux's cursor tracking, so Apple runs it under
+  `HOST_TERMINAL`: clear `onlcr` beforehand and restore the terminal's settings afterwards.
 
 ## Methods
 
@@ -34,7 +37,7 @@ Override any whose syntax differs:
   the harness. This atomically installs a validated, root-owned sudoers policy in the instance's writable
   layer, never a bind mount or reusable image, then verify `sudo -n` works as `agent`. Ordinary exec, pipe
   and connect continue to use `agent`.
-- `connect`: replaces the Devbox process with `exec -it --user agent [--env TERM]
+- `connect`: replaces the Devbox process with `[attach_wrapper] <executable> exec -it --user agent [--env TERM]
   [--workdir DIR] <id> sh -c TERMINAL sh <args>`, so the user's terminal attaches directly.
 
 ## Abstract methods

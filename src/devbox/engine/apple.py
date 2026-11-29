@@ -23,6 +23,11 @@ from devbox.engine.engine import (
 )
 from devbox.errors import DevboxError
 
+# Runs on the host around an attached session. `container exec -t` leaves output processing on, so a
+# guest line feed would also return the cursor to column 0; tmux moves down a line that way and then
+# skips cells it believes unchanged, leaving stale ones. The CLI keeps an onlcr it finds cleared.
+HOST_TERMINAL = 'saved=$(stty -g 2>/dev/null) && stty -onlcr; "$@"; status=$?; [ -z "$saved" ] || stty "$saved"; exit $status'
+
 
 def builder_memory() -> str:
     """A host concern, not a project one: the builder is shared by every project."""
@@ -34,6 +39,7 @@ class AppleEngine(Engine):
     executable = "container"
     install_hint = "Apple's container CLI is required: https://github.com/apple/container"
     supports_root = True
+    attach_wrapper = ("/bin/sh", "-c", HOST_TERMINAL, "sh")
 
     def require_running(self) -> None:
         result = self.call("system", "status", check=False)

@@ -1,12 +1,15 @@
 import json
 import os
+import pty
+import select
 import subprocess
+import termios
 
 import pytest
 
 from devbox.config import ASSETS
 from devbox.engine import MANAGED, RunSpec, host_platform, select_engine
-from devbox.engine.apple import AppleEngine, builder_memory
+from devbox.engine.apple import HOST_TERMINAL, AppleEngine, builder_memory
 from devbox.engine.engine import TERMINAL
 from devbox.engine.podman import PodmanEngine
 from devbox.errors import DevboxError
@@ -123,8 +126,12 @@ def test_connect_replaces_process_and_strips_outer_tmux(monkeypatch: pytest.Monk
     monkeypatch.setattr(os, "execvpe", lambda *a: calls.append(a))
     AppleEngine().connect("ours", "tmux", "attach-session", "-t", "agent")
     executable, argv, env = calls[0]
-    assert executable == "/bin/container"
+    assert executable == "/bin/sh"
     assert argv == [
+        "/bin/sh",
+        "-c",
+        HOST_TERMINAL,
+        "sh",
         "/bin/container",
         "exec",
         "-it",
@@ -189,6 +196,30 @@ def test_terminal_falls_back_without_terminfo(term: str, expected: str) -> None:
         check=True,
     )
     assert result.stdout == expected
+
+
+def test_host_terminal_disables_newline_translation_and_restores_it() -> None:
+    """A guest line feed must not also return the cursor to column 0 while attached."""
+    leader, follower = pty.openpty()
+    try:
+        before = termios.tcgetattr(follower)
+        before[1] |= termios.OPOST | termios.ONLCR
+        termios.tcsetattr(follower, termios.TCSANOW, before)
+        status = subprocess.run(
+            ["/bin/sh", "-c", HOST_TERMINAL, "sh", "sh", "-c", r"printf 'a\nb'; exit 3"],
+            stdin=follower,
+            stdout=follower,
+            stderr=follower,
+        ).returncode
+        output = b""
+        while select.select([leader], [], [], 0.2)[0]:
+            output += os.read(leader, 1024)
+        assert output == b"a\nb"
+        assert status == 3
+        assert termios.tcgetattr(follower) == before
+    finally:
+        os.close(leader)
+        os.close(follower)
 
 
 @pytest.mark.parametrize(

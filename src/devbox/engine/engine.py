@@ -126,6 +126,8 @@ class Engine(ABC):
     install_hint: str
     # Backends must explicitly support instance-local sudo and document its isolation.
     supports_root = False
+    # Host command that runs a TTY session's CLI, for backends that leave the host terminal unfit.
+    attach_wrapper: tuple[str, ...] = ()
 
     def run_options(self, spec: RunSpec) -> tuple[str, ...]:
         """Backend-specific run flags, including the instance's privilege policy."""
@@ -351,7 +353,8 @@ class Engine(ABC):
             environment[name] = value
         flags += ["--workdir", cwd] if cwd else []
         mode = "-it" if tty else "--interactive"
-        os.execvpe(executable, [executable, "exec", mode, "--user", "agent", *flags, id, *args], environment)
+        argv = [*(self.attach_wrapper if tty else ()), executable, "exec", mode, "--user", "agent", *flags, id, *args]
+        os.execvpe(argv[0], argv, environment)
 
 
 def backend_name() -> str:

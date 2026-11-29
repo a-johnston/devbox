@@ -11,14 +11,14 @@ from unittest.mock import Mock, call
 import pytest
 
 from devbox import cli
-from devbox.app import App
+from devbox.app import App, Landing
 from devbox.cli import dispatch, get_harness, main, match, parser, query, select, session_label
 from devbox.config import Harness, Project
 from devbox.engine import Container
 from devbox.engine.apple import AppleEngine
 from devbox.engine.engine import backend_name
 from devbox.errors import DevboxError
-from devbox.repository import Fetched, Git
+from devbox.repository import Fetched, Git, Landed
 from devbox.state import Session, Store
 from tests.fakes import FakeEngine, FakeGit
 from tests.test_utils import patch_input
@@ -211,6 +211,58 @@ def test_new_json_reads_the_saved_instance_and_honours_no_launch(
     assert document["workdir"] == str(project.workdir)
     assert document["branch"] == "main" and document["base"]
     assert create.call_args.kwargs["launch"] is False
+
+
+CHILD_OUTPUT = [sys.executable, "-I", "-c", "print('child output')"]
+
+
+@pytest.mark.parametrize("command", ["new", "fetch", "land"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_json_diverts_child_process_output_to_stderr(
+    command: str,
+    fails: bool,
+    project: Project,
+    harness: Harness,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    # Image builds run as children that inherit file descriptor 1, not Python's sys.stdout.
+    app = App(FakeEngine(), Store(tmp_path / "state"), FakeGit())
+    id = app.new(project, harness, no_config=True)
+    capfd.readouterr()
+
+    def child(*args: object, **kwargs: object) -> list[Fetched]:
+        subprocess.run(CHILD_OUTPUT, check=True)
+        if fails:
+            raise DevboxError("failed")
+        return [Fetched(f"refs/devbox/{id}/main", "c0", 0, False, (), None, False)]
+
+    monkeypatch.setattr(cli, "get_harness", lambda name: harness)
+    if command == "new":
+        monkeypatch.setattr(app, "new", lambda *a, **k: child() and id)
+        argv = ["new", "pi", "--project", str(project.cwd), "--json"]
+    elif command == "fetch":
+        monkeypatch.setattr(app, "fetch", child)
+        argv = ["fetch", id, "--json"]
+    else:
+        monkeypatch.setattr(app, "fetch", lambda i: [Fetched(f"refs/devbox/{i}/one", "c1", 1, False, (), "x/one", True)])
+        monkeypatch.setattr(app, "land", lambda *a, **k: child() and Landing(Landed("main", "f", "r"), None))
+        argv = ["land", id, "--json"]
+    out_before = os.fstat(1)
+    if fails:
+        with pytest.raises(DevboxError):
+            dispatch(parser().parse_args(argv), app)
+    else:
+        dispatch(parser().parse_args(argv), app)
+    out = capfd.readouterr()
+    assert "child output" in out.err
+    assert "child output" not in out.out
+    assert out.out == "" if fails else isinstance(json.loads(out.out), dict | list)
+    # The real stdout is back, even after a failure.
+    assert os.fstat(1).st_ino == out_before.st_ino
+    print("restored")
+    assert capfd.readouterr().out == "restored\n"
 
 
 def test_new_json_checks_the_service_before_diverting_output(

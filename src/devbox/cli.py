@@ -10,8 +10,8 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager, nullcontext, redirect_stdout
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
 
@@ -36,9 +36,31 @@ def query(ask: str, default_yes: bool = False) -> bool:
         return False
 
 
-def stdout_to_stderr(enabled: bool) -> AbstractContextManager[object]:
-    """With --json, stdout carries only the JSON document: progress and notices go to stderr."""
-    return redirect_stdout(sys.stderr) if enabled else nullcontext()
+@contextmanager
+def stdout_to_stderr(enabled: bool) -> Generator[None]:
+    """With --json, stdout carries only the JSON document: progress, notices and the output of
+    child processes (image builds) go to stderr.
+
+    Child processes inherit file descriptor 1, which redirect_stdout leaves alone, so it is
+    swapped too. Python's buffers are flushed on both sides of each swap so nothing lands late
+    on the wrong stream, and the original descriptor is restored even when the body fails.
+    """
+    if not enabled:
+        yield
+        return
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved = os.dup(1)
+    try:
+        os.dup2(2, 1)
+        with redirect_stdout(sys.stderr):
+            try:
+                yield
+            finally:
+                sys.stderr.flush()
+    finally:
+        os.dup2(saved, 1)
+        os.close(saved)
 
 
 def require_terminal(message: str = "A terminal is required") -> None:

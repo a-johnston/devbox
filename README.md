@@ -25,6 +25,7 @@ devbox new [{pi,claude,shell}] [--project project] [--allow-root]  # project def
 # Optional: --environment <preset> --no-workspace --no-config --detach --no-launch --json
 devbox review [id] [branch]                       # fetch, pick a branch, and show its diff
 devbox land [id] [branch] [--onto branch] [--json]  # fetch, rebase onto the current host branch, ff-merge
+# Optional: --expect commit (refuse unless the branch is still at the reviewed commit)
 
 devbox fetch [id] [--json]                        # fetch new work as local <instance id>/<branch>
 devbox sync [id ...] [-b branch ...] [--force]    # deliver host branches to instances as host/<branch>
@@ -256,8 +257,10 @@ the `fetched` tip and the `rebased` tip. It syncs the landed target to the proje
 a terminal, unless `--no-sync` is passed.
 
 `devbox land --onto <branch>` refuses, before rebasing anything, unless `<branch>` is the host checkout's
-current branch. Without a terminal on stdin and stdout, or with `--json`, a conflicting rebase is aborted instead of
-left in progress: the host checkout and the local `<id>/<branch>` branch are as they were, and the command fails.
+current branch. `--expect <commit>` (a full or abbreviated id) likewise refuses unless the fetched branch is still at that
+commit, for example the one that was reviewed, so nothing committed since is landed unseen. Without a terminal on stdin
+and stdout, or with `--json`, a conflicting rebase is aborted instead of left in progress: the host checkout and the
+local `<id>/<branch>` branch are as they were, and the command fails.
 
 ## Sync
 

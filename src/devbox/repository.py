@@ -214,14 +214,18 @@ class HostCheckout:
         )
 
 
-def landing_target(checkout: HostCheckout, fetched: Fetched, onto: str | None = None) -> str:
+def landing_target(checkout: HostCheckout, fetched: Fetched, onto: str | None = None, expect: str | None = None) -> str:
     """The branch a fetched branch lands on; refuses anything that could lose or stash work.
 
     onto names the branch the caller expects to land on, which must already be checked out.
+    expect, if given, is the commit (or an abbreviation of it) the caller expects the fetched
+    branch to be at, such as the one a reviewer approved.
     """
     branch = fetched.branch
     if branch is None or not fetched.branch_current:
         raise DevboxError("Cannot land: the fetched local branch is unavailable or changed locally")
+    if expect is not None and not fetched.commit.startswith(expect.lower()):
+        raise DevboxError(f"Cannot land: {branch} is at {fetched.commit[:12]}, not the expected {expect}")
     source = f"refs/heads/{branch}"
     if checkout.busy:
         raise DevboxError(f"Cannot land in {checkout.path}: a Git operation is already in progress")
@@ -284,10 +288,13 @@ class Repository(ABC):
         """Diff from the merge base with the current HEAD, using the user's pager."""
 
     @abstractmethod
-    def land(self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False) -> Landed:
+    def land(
+        self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False, expect: str | None = None
+    ) -> Landed:
         """Rebase and fast-forward merge a published branch, then delete the landed local branch.
 
-        onto must be the checked-out branch, if given. A conflicting rebase is left in progress
+        onto must be the checked-out branch, if given, and expect must match the fetched commit
+        (see landing_target). A conflicting rebase is left in progress
         for the user, unless abort_on_conflict restores the checkout and fails instead.
         """
 
@@ -361,12 +368,14 @@ class Git(Repository):
         argv = ["git", "-C", str(self.path), "diff", *options, f"HEAD...{ref}", "--"]
         os.execvpe("git", argv, git_environment())
 
-    def land(self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False) -> Landed:
+    def land(
+        self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False, expect: str | None = None
+    ) -> Landed:
         # A failed rebase stays in progress in the host checkout unless nobody is there to resolve
         # it. Never run Git in the instance clone, reset a locally modified branch, or stash the
         # user's work.
         checkout = HostCheckout.read(self.path, fetched.ref)
-        target = landing_target(checkout, fetched, onto)
+        target = landing_target(checkout, fetched, onto, expect)
         branch = str(fetched.branch)
         try:
             git(self.path, "rebase", "--no-autostash", "--no-update-refs", f"refs/heads/{target}", branch)

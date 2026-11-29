@@ -78,7 +78,7 @@ def test_installed_devbox_entry_point() -> None:
         (["host-address"], "_host_address", dict(json_output=False)),
         (["fetch"], "_fetch", dict(id=None, json_output=False)),
         (["review"], "_review", dict(id=None, branch=None, stat=False)),
-        (["land"], "_land", dict(id=None, branch=None, sync=False, no_sync=False, onto=None, json_output=False)),
+        (["land"], "_land", dict(id=None, branch=None, sync=False, no_sync=False, onto=None, expect=None, json_output=False)),
         (["sync"], "_sync", dict(id=[], branch=[], force=False, source=None)),
         (["put", "box", "file"], "_put", dict(id="box", paths=["file"], directory=None, force=False)),
         (["get", "box"], "_get", dict(id="box", paths=[], to=Path("."), force=False)),

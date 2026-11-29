@@ -59,9 +59,11 @@ class FakeRepository(Repository):
     def show_diff(self, ref: str, *options: str) -> None:
         self.state.calls.append(("show_diff", self.path, ref, *options))
 
-    def land(self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False) -> Landed:
+    def land(
+        self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False, expect: str | None = None
+    ) -> Landed:
         self.state.calls.append(("land", self.path, fetched))
-        self.state.land_options.append({"onto": onto, "abort_on_conflict": abort_on_conflict})
+        self.state.land_options.append({"onto": onto, "abort_on_conflict": abort_on_conflict, "expect": expect})
         if isinstance(self.state.landed, DevboxError):
             raise self.state.landed
         return self.state.landed

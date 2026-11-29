@@ -662,6 +662,7 @@ class App:
         *,
         onto: str | None = None,
         abort_on_conflict: bool = False,
+        expect: str | None = None,
     ) -> Landing:
         """Land a fetched branch in the instance's host repository's primary checkout, then
         sync the landed target to every instance of the project if confirm(target, containers)
@@ -670,11 +671,12 @@ class App:
         A failed or declined sync never fails the landing. The landing instance's own branch
         also moves to its rebased commits, so its history matches what was landed.
 
-        onto, if given, must be the branch checked out in the host checkout. With
+        onto, if given, must be the branch checked out in the host checkout, and expect the
+        fetched commit (see repository.landing_target). With
         abort_on_conflict a conflicting rebase is undone instead of left for the user.
         """
         root = self._repository_metadata(id)["root"]
-        landed = self.git(Path(root)).land(branch, onto=onto, abort_on_conflict=abort_on_conflict)
+        landed = self.git(Path(root)).land(branch, onto=onto, abort_on_conflict=abort_on_conflict, expect=expect)
         try:
             self.engine.require_running()
             containers = self._project_containers(root)

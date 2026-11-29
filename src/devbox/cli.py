@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -494,21 +495,42 @@ def _review(app: App, *, id: str | None, branch: str | None, stat: bool) -> None
     app.review(instance, selected.ref, *(["--stat"] if stat else []))
 
 
+def commit_id(value: str) -> str:
+    """An argparse type: a full or abbreviated commit id."""
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", value):
+        raise argparse.ArgumentTypeError(f"{value!r} is not a commit id (7 to 40 hex digits)")
+    return value
+
+
 @cli.command("land", help="Fetch, rebase onto the current host branch and fast-forward merge")
 @arg("id", nargs="?", help="Instance ID, including removed containers", completer=complete_ids(clones=True))
 @arg("branch", nargs="?", help="Branch (omit for a picker)")
 @arg("--sync", action="store_true", help="Sync instances without confirming, as if not a tty", exclusive_group="sync")
 @arg("--no-sync", action="store_true", help="Do not sync instances after landing", exclusive_group="sync")
 @arg("--onto", metavar="BRANCH", help="Refuse unless this branch is checked out in the host checkout")
+@arg(
+    "--expect",
+    metavar="COMMIT",
+    type=commit_id,
+    help="Refuse unless the branch is still at this commit, e.g. the one that was reviewed",
+)
 @arg("--json", dest="json_output", action="store_true", help="Print the landing as JSON; never prompts")
 def _land(
-    app: App, *, id: str | None, branch: str | None, sync: bool, no_sync: bool, onto: str | None, json_output: bool
+    app: App,
+    *,
+    id: str | None,
+    branch: str | None,
+    sync: bool,
+    no_sync: bool,
+    onto: str | None,
+    expect: str | None,
+    json_output: bool,
 ) -> None:
     # Judged on the real stdout, before any diversion. With --json nobody is there to answer
     # questions or to resolve a conflicting rebase.
     interactive = not json_output and sys.stdin.isatty() and sys.stdout.isatty()
     with stdout_to_stderr(json_output):
-        landed = _land_selected(app, id, branch, sync=sync, no_sync=no_sync, onto=onto, interactive=interactive)
+        landed = _land_selected(app, id, branch, sync=sync, no_sync=no_sync, onto=onto, expect=expect, interactive=interactive)
         if landed is None and json_output:
             raise DevboxError("No branches to land")
     if json_output and landed is not None:
@@ -516,7 +538,15 @@ def _land(
 
 
 def _land_selected(
-    app: App, id: str | None, branch: str | None, *, sync: bool, no_sync: bool, onto: str | None, interactive: bool
+    app: App,
+    id: str | None,
+    branch: str | None,
+    *,
+    sync: bool,
+    no_sync: bool,
+    onto: str | None,
+    expect: str | None,
+    interactive: bool,
 ) -> Landed | None:
     instance, fetched = _fetched(app, id)
     if not fetched:
@@ -541,7 +571,7 @@ def _land_selected(
         names = ", ".join(c.id for c in containers)
         return query(f"Sync {printable(target)} to {names}? Their local branches may move.", default_yes=True)
 
-    landing = app.land(instance, selected, confirm, onto=onto, abort_on_conflict=not interactive)
+    landing = app.land(instance, selected, confirm, onto=onto, abort_on_conflict=not interactive, expect=expect)
     announce(landing.landed.target)
     if landing.synced is None:
         print("Not synced; devbox sync updates an instance later.")

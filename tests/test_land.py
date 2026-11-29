@@ -124,6 +124,19 @@ def test_land_onto_the_checked_out_branch_lands(repository: Path) -> None:
     assert landed == Landed("main", original, git(repository, "rev-parse", "main"))
 
 
+def test_land_expect_refuses_a_moved_branch_before_rebasing(repository: Path) -> None:
+    feature = publish(repository, "feature", {"guest": "new"})
+    original = git(repository, "rev-parse", feature.ref)
+    main = git(repository, "rev-parse", "main")
+    with pytest.raises(DevboxError, match="not the expected"):
+        Git(repository).land(feature, expect=main, abort_on_conflict=True)
+    assert git(repository, "rev-parse", "main") == main
+    assert not (repository / ".git/rebase-merge").exists()
+    assert git(repository, "rev-parse", "refs/heads/x/feature") == original
+    landed = Git(repository).land(feature, expect=original[:12])
+    assert landed.fetched == original
+
+
 # landing_target: whether the host checkout's state allows a landing, and onto which branch.
 
 TIP = "1" * 40
@@ -154,6 +167,15 @@ def test_landing_target_onto_must_be_the_checked_out_branch() -> None:
     for state in (checkout(head="refs/heads/dev"), checkout(head=None)):
         with pytest.raises(DevboxError, match="Cannot land in /host: check out main first"):
             landing_target(state, FEATURE, onto="main")
+
+
+def test_landing_target_expect_must_match_the_fetched_tip() -> None:
+    # Optional: the commit a reviewer approved, so nothing added since is landed unseen.
+    assert landing_target(checkout(), FEATURE, expect=TIP) == "main"
+    assert landing_target(checkout(), FEATURE, expect=TIP[:7]) == "main"
+    assert landing_target(checkout(), replace(FEATURE, commit="ab" * 20), expect="ABABABA") == "main"
+    with pytest.raises(DevboxError, match="Cannot land: x/feature is at 111111111111, not the expected 2222222"):
+        landing_target(checkout(), FEATURE, expect="2" * 7)
 
 
 @pytest.mark.parametrize(
@@ -340,7 +362,7 @@ def test_land_json_and_onto_are_passed_through(
     monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("--json must not prompt"))
     dispatch(parser().parse_args(["land", id, "one", "--onto", "main", "--json"]), app)
     # A coordinator is never there to resolve a conflict, even from a terminal.
-    land.assert_called_once_with(id, ANY, ANY, onto="main", abort_on_conflict=True)
+    land.assert_called_once_with(id, ANY, ANY, onto="main", abort_on_conflict=True, expect=None)
     assert land.call_args.args[1].ref == f"refs/devbox/{id}/one"
     out = capsys.readouterr()
     assert json.loads(out.out) == {"target": "main", "fetched": "f", "rebased": "r"}
@@ -357,7 +379,22 @@ def test_land_aborts_conflicts_only_without_a_terminal(
     monkeypatch.setattr("sys.stdin.isatty", lambda: terminal)
     monkeypatch.setattr("sys.stdout.isatty", lambda: terminal)
     dispatch(parser().parse_args(["land", id, "one", "--no-sync"]), app)
-    land.assert_called_once_with(id, ANY, ANY, onto=None, abort_on_conflict=abort)
+    land.assert_called_once_with(id, ANY, ANY, onto=None, abort_on_conflict=abort, expect=None)
+
+
+def test_land_expect_is_passed_through(selecting: tuple[App, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    app, id = selecting
+    land = Mock(return_value=Landing(Landed("main", "f", "r"), None))
+    monkeypatch.setattr(app, "land", land)
+    dispatch(parser().parse_args(["land", id, "one", "--no-sync", "--expect", "abc1234"]), app)
+    assert land.call_args.kwargs["expect"] == "abc1234"
+
+
+@pytest.mark.parametrize("value", ["abc12", "not-a-sha", "a" * 41])
+def test_land_expect_must_be_a_commit_id(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        parser().parse_args(["land", "x", "one", "--expect", value])
+    assert "7 to 40 hex digits" in capsys.readouterr().err
 
 
 def test_land_json_failure_prints_nothing_to_stdout(
@@ -503,10 +540,10 @@ def test_app_land_passes_landing_options_to_the_repository(
 ) -> None:
     app, (first, *_), repository, _ = project_instances
     app.land(first, fetched(first, "feature"))
-    app.land(first, fetched(first, "feature"), onto="main", abort_on_conflict=True)
+    app.land(first, fetched(first, "feature"), onto="main", abort_on_conflict=True, expect="abc1234")
     assert repository.land_options == [
-        {"onto": None, "abort_on_conflict": False},
-        {"onto": "main", "abort_on_conflict": True},
+        {"onto": None, "abort_on_conflict": False, "expect": None},
+        {"onto": "main", "abort_on_conflict": True, "expect": "abc1234"},
     ]
 
 

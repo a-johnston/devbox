@@ -76,10 +76,13 @@ is its own Pi runtime and saved conversation, which `devbox fork` can continue i
 - `session/prompt` sends the content as one literal message: slash commands and prompt templates are
   not expanded. It responds after the turn's updates: message and thought chunks, and tool calls with
   their results. A Pi error fails the request; `session/cancel` aborts the turn (`cancelled`).
+- Model and thinking level are ACP session config options: `session/new` returns `model` (values
+  `<provider>/<id>`, from the models the instance can use) and `thought_level`, and
+  `session/set_config_option` changes them for that session, answering with the updated options. An
+  unknown value is a JSON-RPC error naming it.
 - Project trust is never asked, since stdin is the protocol: unapproved project resources stay
   disabled unless a saved decision, the `always` policy or `--approve` allows them.
-- Not supported: `session/load`, permission requests (the container is the boundary), images, and
-  model or mode selection, which follow the instance's settings.
+- Not supported: `session/load`, permission requests (the container is the boundary), and images.
 
 Only protocol messages reach stdout; the credential notice, diagnostics and anything an extension
 prints go to stderr. The ACP SDK is pinned in the Containerfile (`ACP_SDK_VERSION`).

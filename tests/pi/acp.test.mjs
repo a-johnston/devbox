@@ -29,12 +29,31 @@ const text = (delta) => ({
   assistantMessageEvent: { type: "text_delta", delta },
 });
 
+const MODELS = [
+  { provider: "openai", id: "gpt-6.2-sol", name: "GPT 6.2 Sol" },
+  { provider: "anthropic", id: "claude-x", name: "Claude X" },
+];
+
 class FakeSession {
   constructor(id, script) {
     this.sessionId = id;
     this.script = script;
     this.listeners = new Set();
     this.prompts = [];
+    this.model = MODELS[0];
+    this.thinkingLevel = "medium";
+    this.modelRuntime = { getAvailableSnapshot: () => MODELS };
+    this.setModelCalls = [];
+  }
+  getAvailableThinkingLevels() {
+    return ["off", "low", "medium", "high"];
+  }
+  async setModel(model) {
+    this.setModelCalls.push(model);
+    this.model = model;
+  }
+  setThinkingLevel(level) {
+    this.thinkingLevel = level;
   }
   subscribe(listener) {
     this.listeners.add(listener);
@@ -145,6 +164,85 @@ function agentFor(t, script = async () => {}) {
   );
   return { agent, calls, updates, dir };
 }
+
+test("new sessions offer model and thinking level as config options", async (t) => {
+  const { agent } = agentFor(t);
+  const { configOptions } = await agent.newSession({ cwd: "/w", mcpServers: [] });
+  assert.deepEqual(configOptions, [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: "openai/gpt-6.2-sol",
+      options: [
+        { value: "openai/gpt-6.2-sol", name: "GPT 6.2 Sol" },
+        { value: "anthropic/claude-x", name: "Claude X" },
+      ],
+    },
+    {
+      id: "thought_level",
+      name: "Thinking",
+      category: "thought_level",
+      type: "select",
+      currentValue: "medium",
+      options: ["off", "low", "medium", "high"].map((l) => ({ value: l, name: l })),
+    },
+  ]);
+});
+
+test("setConfigOption switches the model and thinking level of the live session", async (t) => {
+  const { agent, calls } = agentFor(t);
+  const { sessionId } = await agent.newSession({ cwd: "/w", mcpServers: [] });
+  let result = await agent.setConfigOption({
+    sessionId,
+    configId: "model",
+    value: "anthropic/claude-x",
+  });
+  assert.deepEqual(calls.sessions[0].setModelCalls, [MODELS[1]]);
+  assert.equal(result.configOptions[0].currentValue, "anthropic/claude-x");
+  result = await agent.setConfigOption({
+    sessionId,
+    configId: "thought_level",
+    value: "high",
+  });
+  assert.equal(calls.sessions[0].thinkingLevel, "high");
+  assert.equal(result.configOptions[1].currentValue, "high");
+  assert.equal(result.configOptions[0].currentValue, "anthropic/claude-x");
+});
+
+test("setConfigOption follows a replaced Pi session", async (t) => {
+  const { agent, calls } = agentFor(t);
+  const { sessionId } = await agent.newSession({ cwd: "/w", mcpServers: [] });
+  const replacement = new FakeSession("pi-2", async () => {});
+  agent.sessions.get(sessionId).runtime.session = replacement;
+  await agent.setConfigOption({ sessionId, configId: "thought_level", value: "low" });
+  assert.equal(replacement.thinkingLevel, "low");
+  assert.equal(calls.sessions[0].thinkingLevel, "medium");
+});
+
+test("setConfigOption rejects unknown values and options", async (t) => {
+  const { agent, calls } = agentFor(t);
+  const { sessionId } = await agent.newSession({ cwd: "/w", mcpServers: [] });
+  await assert.rejects(
+    agent.setConfigOption({ sessionId, configId: "model", value: "nope/x" }),
+    /Unknown model: nope\/x; available: openai\/gpt-6.2-sol, anthropic\/claude-x/,
+  );
+  await assert.rejects(
+    agent.setConfigOption({ sessionId, configId: "thought_level", value: "extreme" }),
+    /Unknown thinking level: extreme; available: off, low, medium, high/,
+  );
+  await assert.rejects(
+    agent.setConfigOption({ sessionId, configId: "mode", value: "x" }),
+    /Unknown config option: mode/,
+  );
+  await assert.rejects(
+    agent.setConfigOption({ sessionId: "nope", configId: "model", value: "x/y" }),
+    /Unknown session/,
+  );
+  assert.deepEqual(calls.sessions[0].setModelCalls, []);
+  assert.equal(calls.sessions[0].model, MODELS[0]);
+});
 
 test("--acp is its own mode and cannot fork", () => {
   assert.equal(parseArgs(["--acp"]).acp, true);
@@ -413,6 +511,7 @@ test("serveAcp keeps stdout for the protocol and disposes on disconnect", async 
     "session/cancel",
     "session/new",
     "session/prompt",
+    "session/set_config_option",
   ]);
   // Anything else writing to stdout is diverted; the protocol writer still reaches it.
   const original = process.stderr.write;

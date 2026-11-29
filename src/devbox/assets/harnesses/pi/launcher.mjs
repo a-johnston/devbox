@@ -433,7 +433,64 @@ export class PiAcpAgent {
     runtime.setRebindSession?.(bind);
     await bind();
     this.sessions.set(sessionId, state);
-    return { sessionId };
+    return { sessionId, configOptions: this.configOptions(state) };
+  }
+
+  /** Model and thinking level as ACP select options, read from the live Pi session. */
+  configOptions(state) {
+    // runtime.session can be replaced (/new, /resume), so never cache it.
+    const { session } = state.runtime;
+    const key = (model) => `${model.provider}/${model.id}`;
+    const options = [];
+    const models = session.modelRuntime.getAvailableSnapshot();
+    if (models.length)
+      options.push({
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: session.model ? key(session.model) : "",
+        options: models.map((model) => ({
+          value: key(model),
+          name: model.name ?? model.id,
+        })),
+      });
+    options.push({
+      id: "thought_level",
+      name: "Thinking",
+      category: "thought_level",
+      type: "select",
+      currentValue: session.thinkingLevel,
+      options: session
+        .getAvailableThinkingLevels()
+        .map((level) => ({ value: level, name: level })),
+    });
+    return options;
+  }
+
+  async setConfigOption({ sessionId, configId, value }) {
+    const state = this.session(sessionId);
+    const { session } = state.runtime;
+    if (configId === "model") {
+      const models = session.modelRuntime.getAvailableSnapshot();
+      // Compare whole keys, not split values: model IDs may themselves contain slashes.
+      const model = models.find(
+        (m) => `${m.provider}/${m.id}` === String(value),
+      );
+      if (!model)
+        throw new Error(
+          `Unknown model: ${value}; available: ${models.map((m) => `${m.provider}/${m.id}`).join(", ")}`,
+        );
+      await session.setModel(model);
+    } else if (configId === "thought_level") {
+      const levels = session.getAvailableThinkingLevels();
+      if (!levels.includes(value))
+        throw new Error(
+          `Unknown thinking level: ${value}; available: ${levels.join(", ")}`,
+        );
+      session.setThinkingLevel(value);
+    } else throw new Error(`Unknown config option: ${configId}`);
+    return { configOptions: this.configOptions(state) };
   }
 
   session(sessionId) {
@@ -505,6 +562,9 @@ export async function serveAcp(
     .onRequest("initialize", () => agent.initialize())
     .onRequest("session/new", ({ params }) => agent.newSession(params))
     .onRequest("session/prompt", ({ params }) => agent.prompt(params))
+    .onRequest("session/set_config_option", ({ params }) =>
+      agent.setConfigOption(params),
+    )
     .onNotification("session/cancel", ({ params }) => agent.cancel(params))
     .connect(acp.ndJsonStream(output, Readable.toWeb(stdin)));
   try {

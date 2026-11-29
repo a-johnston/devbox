@@ -22,11 +22,11 @@ uv tool install --editable .
 
 ```sh
 devbox new [{pi,claude,shell}] [--project project] [--allow-root]  # project defaults to .
-# Optional: --environment <preset> --no-workspace --no-config --detach --no-launch
+# Optional: --environment <preset> --no-workspace --no-config --detach --no-launch --json
 devbox review [id] [branch]                       # fetch, pick a branch, and show its diff
-devbox land [id] [branch]                         # fetch, rebase onto the current host branch, ff-merge
+devbox land [id] [branch] [--onto branch] [--json]  # fetch, rebase onto the current host branch, ff-merge
 
-devbox fetch [id]                                 # fetch new work as local <instance id>/<branch>
+devbox fetch [id] [--json]                        # fetch new work as local <instance id>/<branch>
 devbox sync [id ...] [-b branch ...] [--force]    # deliver host branches to instances as host/<branch>
 devbox put id path ...                            # copy host files into the instance's /devbox/inbox
 devbox get id [path ...]                          # copy files from its /devbox/outbox (or any path)
@@ -237,6 +237,17 @@ After reviewing a change, `devbox land [id] [branch]` locally rebases `<short-in
 onto the host's current branch and then fast-forward merges. After a successful merge, the
 local fetched branch is deleted. Similar to review, branch can be omitted if there's only one
 branch with new commits available from a given instance.
+
+For a coordinator, `new`, `fetch` and `land` accept `--json`: stdout is then a single JSON document
+and everything else they print goes to stderr. Failures still print `devbox: ...` on stderr, exit 1
+and leave stdout empty. `new --json` implies `--detach` and prints `id`, `workdir`, `harness`, `branch` and `base`.
+`fetch --json` lists every branch of the clone, including unchanged ones (`"branch": null`), with its `ref`, tip
+`commit`, `commits`, `rewritten`, `watched`, `branch` and `branch_current`. `land --json` prints the `target`,
+the `fetched` tip and the `rebased` tip, and never asks whether to sync (pass `--no-sync` to skip it).
+
+`devbox land --onto <branch>` refuses, before rebasing anything, unless `<branch>` is the host checkout's
+current branch. Without a terminal on stdin and stdout, or with `--json`, a conflicting rebase is aborted instead of
+left in progress: the host checkout and the local `<id>/<branch>` branch are as they were, and the command fails.
 
 ## Sync
 

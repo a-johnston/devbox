@@ -25,6 +25,7 @@ class FakeGit:
         self.fetched: list[Fetched] = []
         # What land returns, or raises.
         self.landed: Landed | DevboxError = Landed("main", "fetched", "rebased")
+        self.land_options: list[dict[str, object]] = []
         self.delivery = Delivery("", {})
         self.calls: list[tuple[object, ...]] = []
 
@@ -55,8 +56,9 @@ class FakeRepository(Repository):
     def show_diff(self, ref: str, *options: str) -> None:
         self.state.calls.append(("show_diff", self.path, ref, *options))
 
-    def land(self, fetched: Fetched) -> Landed:
+    def land(self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False) -> Landed:
         self.state.calls.append(("land", self.path, fetched))
+        self.state.land_options.append({"onto": onto, "abort_on_conflict": abort_on_conflict})
         if isinstance(self.state.landed, DevboxError):
             raise self.state.landed
         return self.state.landed

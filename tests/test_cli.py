@@ -15,6 +15,7 @@ from devbox.app import App
 from devbox.cli import dispatch, get_harness, main, match, parser, query, select, session_label
 from devbox.config import Harness, Project
 from devbox.engine import Container
+from devbox.engine.apple import AppleEngine
 from devbox.engine.engine import backend_name
 from devbox.errors import DevboxError
 from devbox.repository import Fetched, Git
@@ -65,6 +66,7 @@ def test_installed_devbox_entry_point() -> None:
                 allow_root=False,
                 environment=None,
                 no_workspace=False,
+                json_output=False,
             ),
         ),
         (["build"], "_build", dict(harness=None, project=Path("."), no_config=False, environment=None)),
@@ -73,9 +75,9 @@ def test_installed_devbox_entry_point() -> None:
         (["rm"], "_rm", dict(ids=[])),
         (["ls"], "_ls", dict(json_output=False)),
         (["sessions"], "_sessions", dict(json_output=False)),
-        (["fetch"], "_fetch", dict(id=None)),
+        (["fetch"], "_fetch", dict(id=None, json_output=False)),
         (["review"], "_review", dict(id=None, branch=None, stat=False)),
-        (["land"], "_land", dict(id=None, branch=None, sync=False, no_sync=False)),
+        (["land"], "_land", dict(id=None, branch=None, sync=False, no_sync=False, onto=None, json_output=False)),
         (["sync"], "_sync", dict(id=[], branch=[], force=False)),
         (["put", "box", "file"], "_put", dict(id="box", paths=["file"], directory=None, force=False)),
         (["get", "box"], "_get", dict(id="box", paths=[], to=Path("."), force=False)),
@@ -169,6 +171,78 @@ def test_new_dispatch_creates_and_optionally_attaches(
     create.assert_called_once_with(project, harness, no_config=True, allow_root=allow_root, launch=True)
     assert terminal.call_count == (0 if detach else 1)
     assert attach.call_args_list == ([] if detach else [((container,), {})])
+
+
+def test_new_json_prints_only_the_instance_document(
+    project: Project, harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = App(FakeEngine(), Store(tmp_path / "state"))
+    id, directory = app.store.create(["devbox-aabb"])
+    metadata = {"workdir": "/workspace/p", "harness": "pi", "branch": "main", "base": "abc", "project": "not exposed"}
+    (directory / "metadata.json").write_text(json.dumps(metadata))
+    attach, terminal = Mock(), Mock()
+    monkeypatch.setattr(app, "attach", attach)
+    monkeypatch.setattr(cli, "require_terminal", terminal)
+    monkeypatch.setattr(cli, "get_harness", lambda name: harness)
+
+    def create(*args: object, **kwargs: object) -> str:
+        print("Created devbox-aabb", flush=True)
+        return id
+
+    monkeypatch.setattr(app, "new", create)
+    dispatch(parser().parse_args(["new", "pi", "--project", str(project.cwd), "--json"]), app)
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {"id": id, "workdir": "/workspace/p", "harness": "pi", "branch": "main", "base": "abc"}
+    assert "Created" in out.err and "Created" not in out.out  # Progress is diverted.
+    assert not attach.called and not terminal.called  # Implies --detach.
+
+
+def test_new_json_reads_the_saved_instance_and_honours_no_launch(
+    project: Project, harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = App(FakeEngine(), Store(tmp_path / "state"), FakeGit())
+    monkeypatch.setattr(cli, "get_harness", lambda name: harness)
+    create = Mock(wraps=app.new)
+    monkeypatch.setattr(app, "new", create)
+    dispatch(parser().parse_args(["new", "pi", "--project", str(project.cwd), "--no-launch", "--json"]), app)
+    document = json.loads(capsys.readouterr().out)
+    assert document["id"].startswith("devbox-")
+    assert document["harness"] == "pi"
+    assert document["workdir"] == str(project.workdir)
+    assert document["branch"] == "main" and document["base"]
+    assert create.call_args.kwargs["launch"] is False
+
+
+def test_new_json_checks_the_service_before_diverting_output(
+    project: Project, harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Diverted, stdout is stderr: a service prompt could then be offered to a caller whose
+    # stdout is a pipe. The first check must see the real stdout.
+    app = App(FakeEngine(), Store(tmp_path / "state"))
+    original = sys.stdout
+    seen = []
+    monkeypatch.setattr(app.engine, "require_running", lambda: seen.append(sys.stdout))
+    monkeypatch.setattr(app, "new", lambda *a, **k: seen.append(sys.stdout) or "devbox-none")
+    monkeypatch.setattr(cli, "get_harness", lambda name: harness)
+    with pytest.raises(DevboxError):  # No saved state for the stubbed id.
+        dispatch(parser().parse_args(["new", "pi", "--project", str(project.cwd), "--json"]), app)
+    assert seen[0] is original and seen[1] is not original
+
+
+def test_new_json_without_a_terminal_fails_instead_of_prompting(
+    project: Project, harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("must not prompt"))
+    engine = AppleEngine()
+    monkeypatch.setattr(engine, "call", lambda *a, **k: Mock(returncode=1, stdout="", stderr=""))
+    monkeypatch.setattr(cli, "get_harness", lambda name: harness)
+    monkeypatch.setattr(cli, "App", lambda store: App(engine, store))
+    argv = ["--state-dir", str(tmp_path / "state"), "new", "pi", "--project", str(project.cwd), "--json"]
+    assert main(argv) == 1
+    out = capsys.readouterr()
+    assert out.out == "" and "container system start" in out.err
 
 
 def test_build_dispatch(
@@ -419,8 +493,8 @@ def fetching(project: Project, harness: Harness, tmp_path: Path) -> tuple[App, s
     id = app.new(project, harness, no_config=True)
     short = id.removeprefix("devbox-")
     repository.fetched = [
-        Fetched(f"refs/devbox/{id}/main", 0, False, (), None, False),
-        Fetched(f"refs/devbox/{id}/feature/x", 1, False, (".devbox/Containerfile",), f"{short}/feature/x", True),
+        Fetched(f"refs/devbox/{id}/main", "c0", 0, False, (), None, False),
+        Fetched(f"refs/devbox/{id}/feature/x", "c1", 1, False, (".devbox/Containerfile",), f"{short}/feature/x", True),
     ]
     return app, id, repository
 
@@ -442,8 +516,52 @@ def test_fetch_dispatch_prints_flagged_refs(fetching: tuple[App, str, FakeGit], 
     assert "git merge" not in out
 
 
+def test_fetch_json_lists_every_branch_with_its_commit(
+    fetching: tuple[App, str, FakeGit], capsys: pytest.CaptureFixture[str]
+) -> None:
+    app, id, _ = fetching
+    capsys.readouterr()
+    dispatch(parser().parse_args(["fetch", id, "--json"]), app)
+    out = capsys.readouterr()
+    short = id.removeprefix("devbox-")
+    assert json.loads(out.out) == [
+        # Unchanged branches stay listed, with no local branch, so callers can tell them from missing.
+        {
+            "ref": f"refs/devbox/{id}/main",
+            "commit": "c0",
+            "commits": 0,
+            "rewritten": False,
+            "watched": [],
+            "branch": None,
+            "branch_current": False,
+        },
+        {
+            "ref": f"refs/devbox/{id}/feature/x",
+            "commit": "c1",
+            "commits": 1,
+            "rewritten": False,
+            "watched": [".devbox/Containerfile"],
+            "branch": f"{short}/feature/x",
+            "branch_current": True,
+        },
+    ]
+    assert out.err == ""
+
+
+def test_fetch_json_without_branches_is_an_empty_list(
+    fetching: tuple[App, str, FakeGit], capsys: pytest.CaptureFixture[str]
+) -> None:
+    app, id, repository = fetching
+    repository.fetched = []
+    capsys.readouterr()
+    dispatch(parser().parse_args(["fetch", id, "--json"]), app)
+    out = capsys.readouterr()
+    assert json.loads(out.out) == []
+    assert "has no branches" in out.err
+
+
 def test_fetched_label_warns_about_unpublished_and_rewritten_branches() -> None:
-    branch = Fetched("refs/devbox/i/feature", 2, True, (), "i/feature", False)
+    branch = Fetched("refs/devbox/i/feature", "c2", 2, True, (), "i/feature", False)
     assert cli.fetched_label(branch) == (
         "refs/devbox/i/feature  2 new commits  REWRITTEN since the last fetch  "
         "WARNING: local branch i/feature not updated (checked out, changed locally, or could not be created); "

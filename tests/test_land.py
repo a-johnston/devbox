@@ -2,13 +2,14 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY, Mock
 
 import pytest
 
 import devbox.repository
 from devbox import cli
 from devbox.app import App, Landing
-from devbox.cli import dispatch, parser
+from devbox.cli import dispatch, main, parser
 from devbox.config import Harness, Project
 from devbox.engine import Container
 from devbox.errors import DevboxError
@@ -23,7 +24,7 @@ def publish(repository: Path, name: str, files: dict[str, str]) -> Fetched:
     tip = commit(repository, f"x/{name}", files)
     git(repository, "checkout", "--quiet", "main")
     git(repository, "update-ref", f"refs/devbox/x/{name}", tip)
-    return Fetched(f"refs/devbox/x/{name}", 1, False, (), f"x/{name}", True)
+    return Fetched(f"refs/devbox/x/{name}", tip, 1, False, (), f"x/{name}", True)
 
 
 def test_land_rebases_onto_the_checked_out_branch_before_fast_forwarding(repository: Path) -> None:
@@ -69,11 +70,47 @@ def test_land_leaves_conflicting_rebase_for_the_user(repository: Path) -> None:
     assert git(repository, "rev-parse", "HEAD") == original
 
 
+def test_conflicting_land_aborts_and_leaves_checkout_and_branch_intact(repository: Path) -> None:
+    feature = publish(repository, "feature", {"conflict": "guest"})
+    original = git(repository, "rev-parse", feature.ref)
+    host = commit(repository, "main", {"conflict": "host"})
+    with pytest.raises(DevboxError, match="rebase conflict; the checkout was restored"):
+        Git(repository).land(feature, abort_on_conflict=True)
+    assert git(repository, "status", "--porcelain") == ""
+    assert not (repository / ".git/rebase-merge").exists()
+    # Aborting alone would leave the rebased branch checked out.
+    assert git(repository, "branch", "--show-current") == "main"
+    assert git(repository, "rev-parse", "main") == host
+    # The landed local branch survives, unchanged, so the user can retry.
+    assert git(repository, "rev-parse", "refs/heads/x/feature") == original
+    assert (repository / "conflict").read_text() == "host"
+
+
+def test_land_onto_refuses_a_branch_that_is_not_checked_out_before_rebasing(repository: Path) -> None:
+    feature = publish(repository, "feature", {"guest": "new"})
+    original = git(repository, "rev-parse", feature.ref)
+    git(repository, "branch", "dev", "main")
+    with pytest.raises(DevboxError, match="check out dev first"):
+        Git(repository).land(feature, onto="dev", abort_on_conflict=True)
+    assert git(repository, "branch", "--show-current") == "main"
+    assert git(repository, "status", "--porcelain") == ""
+    assert not (repository / ".git/rebase-merge").exists()
+    assert git(repository, "rev-parse", "refs/heads/x/feature") == original
+    assert not (repository / "guest").exists()
+
+
+def test_land_onto_the_checked_out_branch_lands(repository: Path) -> None:
+    feature = publish(repository, "feature", {"guest": "new"})
+    original = git(repository, "rev-parse", feature.ref)
+    landed = Git(repository).land(feature, onto="main")
+    assert landed == Landed("main", original, git(repository, "rev-parse", "main"))
+
+
 # landing_target: whether the host checkout's state allows a landing, and onto which branch.
 
 TIP = "1" * 40
 SOURCE = "refs/heads/x/feature"
-FEATURE = Fetched("refs/devbox/x/feature", 1, False, (), "x/feature", True)
+FEATURE = Fetched("refs/devbox/x/feature", TIP, 1, False, (), "x/feature", True)
 
 
 def checkout(**changes: Any) -> HostCheckout:
@@ -91,6 +128,14 @@ def checkout(**changes: Any) -> HostCheckout:
 def test_landing_target_is_the_checked_out_branch() -> None:
     assert landing_target(checkout(), FEATURE) == "main"
     assert landing_target(checkout(head="refs/heads/release"), FEATURE) == "release"
+
+
+def test_landing_target_onto_must_be_the_checked_out_branch() -> None:
+    assert landing_target(checkout(), FEATURE, onto="main") == "main"
+    assert landing_target(checkout(head="refs/heads/release"), FEATURE, onto="release") == "release"
+    for state in (checkout(head="refs/heads/dev"), checkout(head=None)):
+        with pytest.raises(DevboxError, match="Cannot land in /host: check out main first"):
+            landing_target(state, FEATURE, onto="main")
 
 
 @pytest.mark.parametrize(
@@ -157,7 +202,7 @@ def test_land_requires_ff_merge(repository: Path, monkeypatch: pytest.MonkeyPatc
 
 def fetched(id: str, name: str, commits: int = 1) -> Fetched:
     branch = f"{id.removeprefix('devbox-')}/{name}" if commits else None
-    return Fetched(f"refs/devbox/{id}/{name}", commits, False, (), branch, branch is not None)
+    return Fetched(f"refs/devbox/{id}/{name}", "c1", commits, False, (), branch, branch is not None)
 
 
 @pytest.fixture
@@ -172,7 +217,7 @@ def selecting(project: Project, harness: Harness, tmp_path: Path, monkeypatch: p
 def landings(app: App, monkeypatch: pytest.MonkeyPatch) -> list[Fetched]:
     landed: list[Fetched] = []
 
-    def land(instance: str, branch: Fetched, confirm) -> Landing:
+    def land(instance: str, branch: Fetched, confirm, **options) -> Landing:
         landed.append(branch)
         if not confirm("main", [running(instance)]):
             return Landing(Landed("main", "old", "new"), None)
@@ -260,6 +305,70 @@ def test_land_without_new_work_fails(selecting: tuple[App, str], monkeypatch: py
     monkeypatch.setattr(app, "fetch", lambda i: [fetched(i, "main", 0)])
     with pytest.raises(DevboxError, match="No branches have new commits"):
         dispatch(parser().parse_args(["land", id]), app)
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_land_json_and_onto_are_passed_through(
+    selecting: tuple[App, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    terminal: bool,
+) -> None:
+    app, id = selecting
+    land = Mock(return_value=Landing(Landed("main", "f", "r"), [(id, ["main: fast-forwarded"])]))
+    monkeypatch.setattr(app, "land", land)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: terminal)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: terminal)
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("--json must not prompt"))
+    dispatch(parser().parse_args(["land", id, "one", "--onto", "main", "--json"]), app)
+    # A coordinator is never there to resolve a conflict, even from a terminal.
+    land.assert_called_once_with(id, ANY, ANY, onto="main", abort_on_conflict=True)
+    assert land.call_args.args[1].ref == f"refs/devbox/{id}/one"
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {"target": "main", "fetched": "f", "rebased": "r"}
+    assert "Landed" in out.err and "main: fast-forwarded" in out.err
+
+
+@pytest.mark.parametrize(("terminal", "abort"), [(False, True), (True, False)])
+def test_land_aborts_conflicts_only_without_a_terminal(
+    selecting: tuple[App, str], monkeypatch: pytest.MonkeyPatch, terminal: bool, abort: bool
+) -> None:
+    app, id = selecting
+    land = Mock(return_value=Landing(Landed("main", "f", "r"), None))
+    monkeypatch.setattr(app, "land", land)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: terminal)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: terminal)
+    dispatch(parser().parse_args(["land", id, "one", "--no-sync"]), app)
+    land.assert_called_once_with(id, ANY, ANY, onto=None, abort_on_conflict=abort)
+
+
+def test_land_json_failure_prints_nothing_to_stdout(
+    selecting: tuple[App, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app, id = selecting
+    monkeypatch.setattr(app, "land", Mock(side_effect=DevboxError("Cannot land: rebase conflict; the checkout was restored")))
+    monkeypatch.setattr(cli, "App", lambda store: app)
+    assert main(["land", id, "one", "--json"]) == 1
+    out = capsys.readouterr()
+    assert out.out == "" and "devbox: Cannot land: rebase conflict" in out.err
+
+
+def test_land_without_branches_is_quiet_unless_json(
+    selecting: tuple[App, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app, id = selecting
+    monkeypatch.setattr(app, "fetch", lambda i: [])
+    capsys.readouterr()
+    dispatch(parser().parse_args(["land", id]), app)
+    out = capsys.readouterr()
+    assert out.out == f"{id} has no branches.\n"
+
+
+def test_land_json_without_branches_fails(selecting: tuple[App, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    app, id = selecting
+    monkeypatch.setattr(app, "fetch", lambda i: [])
+    with pytest.raises(DevboxError, match="No branches to land"):
+        dispatch(parser().parse_args(["land", id, "--json"]), app)
 
 
 # App.land: land in the instance's primary checkout, then sync every instance of its project.
@@ -369,6 +478,18 @@ def test_app_land_asks_before_syncing_the_project(
     monkeypatch.setattr(app.engine, "rows", [])
     assert app.land(first, fetched(first, "feature"), decline).synced == []
     assert len(asked) == 1
+
+
+def test_app_land_passes_landing_options_to_the_repository(
+    project_instances: tuple[App, list[str], FakeGit, list[tuple]],
+) -> None:
+    app, (first, *_), repository, _ = project_instances
+    app.land(first, fetched(first, "feature"))
+    app.land(first, fetched(first, "feature"), onto="main", abort_on_conflict=True)
+    assert repository.land_options == [
+        {"onto": None, "abort_on_conflict": False},
+        {"onto": "main", "abort_on_conflict": True},
+    ]
 
 
 def test_app_land_failure_syncs_nothing(

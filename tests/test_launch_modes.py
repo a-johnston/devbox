@@ -131,7 +131,7 @@ def test_git_commands_reject_workspace_free_instances(tmp_path: Path, operation:
     commands = {
         "fetch": lambda: app.fetch(id),
         "review": lambda: app.review(id, "branch"),
-        "land": lambda: app.land(id, Fetched("branch", 1, False, (), None, False)),
+        "land": lambda: app.land(id, Fetched("branch", "c1", 1, False, (), None, False)),
         "sync": lambda: app.sync(container, ["main"]),
     }
     with pytest.raises(DevboxError, match="has no repository clone"):

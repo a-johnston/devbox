@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext, redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from devbox.config import Harness, Project, harnesses, init, relative
 from devbox.engine import Container, Image
 from devbox.engine.engine import image_identity
 from devbox.errors import DevboxError
-from devbox.repository import Fetched
+from devbox.repository import Fetched, Landed
 from devbox.state import Instance, Session, Store
 
 
@@ -33,6 +34,11 @@ def query(ask: str, default_yes: bool = False) -> bool:
         return (response or ("y" if default_yes else "n")) == "y"
     except EOFError:
         return False
+
+
+def stdout_to_stderr(enabled: bool) -> AbstractContextManager[object]:
+    """With --json, stdout carries only the JSON document: progress and notices go to stderr."""
+    return redirect_stdout(sys.stderr) if enabled else nullcontext()
 
 
 def require_terminal(message: str = "A terminal is required") -> None:
@@ -183,6 +189,7 @@ cli = CliCommands()
     help="Prepare the harness without starting it, for devbox acp or exec (implies --detach)",
 )
 @arg("--allow-root", action="store_true", help="Allow guest sudo (Podman: shared kernel, reduced hardening)")
+@arg("--json", dest="json_output", action="store_true", help="Print the new instance as JSON (implies --detach)")
 def _new(
     app: App,
     *,
@@ -194,16 +201,24 @@ def _new(
     allow_root: bool,
     environment: str | None,
     no_workspace: bool,
+    json_output: bool,
 ) -> None:
     if no_launch and harness == "shell":
         raise DevboxError("--no-launch needs a harness; shell instances never launch one")
-    detach = detach or no_launch
+    detach = detach or no_launch or json_output
     selected_harness = None if harness == "shell" else get_harness(harness)
     selected_project = Project.discover(project, workspace=not no_workspace, environment_name=environment)
     if not detach:
         require_terminal()
-    id = app.new(selected_project, selected_harness, no_config=no_config, allow_root=allow_root, launch=not no_launch)
-    if not detach:
+    if json_output:
+        # Offering to start the service must judge the caller's real stdout, not the diverted one.
+        app.engine.require_running()
+    with stdout_to_stderr(json_output):
+        id = app.new(selected_project, selected_harness, no_config=no_config, allow_root=allow_root, launch=not no_launch)
+    if json_output:
+        metadata = app.store.metadata(id)
+        print(json.dumps({"id": id, **{key: metadata[key] for key in ("workdir", "harness", "branch", "base")}}))
+    elif not detach:
         app.attach(next(c for c in app.engine.containers() if c.id == id))
 
 
@@ -398,12 +413,17 @@ def fetched_label(branch: Fetched) -> str:
 
 @cli.command("fetch", help="Fetch new work as local <short-instance>/<branch> branches")
 @arg("id", nargs="?", help="Instance ID, including removed containers", completer=complete_ids(clones=True))
-def _fetch(app: App, *, id: str | None) -> None:
-    instance, fetched = _fetched(app, id)
-    for branch in fetched:
-        print(fetched_label(branch))
-    if fetched:
-        print("Compared with the current host HEAD (merge base per branch); see devbox review.")
+@arg("--json", dest="json_output", action="store_true", help="Print every fetched branch as JSON")
+def _fetch(app: App, *, id: str | None, json_output: bool) -> None:
+    with stdout_to_stderr(json_output):
+        instance, fetched = _fetched(app, id)
+        if not json_output:
+            for branch in fetched:
+                print(fetched_label(branch))
+            if fetched:
+                print("Compared with the current host HEAD (merge base per branch); see devbox review.")
+    if json_output:
+        print(json.dumps([asdict(branch) for branch in fetched]))
 
 
 def _selected_branch(instance: str, fetched: list[Fetched], branch: str | None) -> Fetched:
@@ -443,10 +463,28 @@ def _review(app: App, *, id: str | None, branch: str | None, stat: bool) -> None
 @arg("branch", nargs="?", help="Branch (omit for a picker)")
 @arg("--sync", action="store_true", help="Sync instances without confirming, as if not a tty", exclusive_group="sync")
 @arg("--no-sync", action="store_true", help="Do not sync instances after landing", exclusive_group="sync")
-def _land(app: App, *, id: str | None, branch: str | None, sync: bool, no_sync: bool) -> None:
+@arg("--onto", metavar="BRANCH", help="Refuse unless this branch is checked out in the host checkout")
+@arg("--json", dest="json_output", action="store_true", help="Print the landing as JSON; never prompts")
+def _land(
+    app: App, *, id: str | None, branch: str | None, sync: bool, no_sync: bool, onto: str | None, json_output: bool
+) -> None:
+    # Judged on the real stdout, before any diversion. With --json nobody is there to answer
+    # questions or to resolve a conflicting rebase.
+    interactive = not json_output and sys.stdin.isatty() and sys.stdout.isatty()
+    with stdout_to_stderr(json_output):
+        landed = _land_selected(app, id, branch, sync=sync, no_sync=no_sync, onto=onto, interactive=interactive)
+        if landed is None and json_output:
+            raise DevboxError("No branches to land")
+    if json_output and landed is not None:
+        print(json.dumps(asdict(landed)))
+
+
+def _land_selected(
+    app: App, id: str | None, branch: str | None, *, sync: bool, no_sync: bool, onto: str | None, interactive: bool
+) -> Landed | None:
     instance, fetched = _fetched(app, id)
     if not fetched:
-        return
+        return None
     selected = _selected_branch(instance, fetched, branch)
     print(fetched_label(selected), flush=True)
     announced = False
@@ -460,21 +498,21 @@ def _land(app: App, *, id: str | None, branch: str | None, sync: bool, no_sync: 
     def confirm(target: str, containers: list[Container]) -> bool:
         if no_sync:
             return False
-        if sync or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        if sync or not interactive:
             return True
         # Mistaken landings are easy to fix on the host, but not once clones have them.
         announce(target)
         names = ", ".join(c.id for c in containers)
         return query(f"Sync {printable(target)} to {names}? Their local branches may move.", default_yes=True)
 
-    landing = app.land(instance, selected, confirm)
+    landing = app.land(instance, selected, confirm, onto=onto, abort_on_conflict=not interactive)
     announce(landing.landed.target)
     if landing.synced is None:
         print("Not synced; devbox sync updates an instance later.")
-        return
-    for container, lines in landing.synced:
+    for container, lines in landing.synced or ():
         for line in lines:
             print(f"{container}: {printable(line)}")
+    return landing.landed
 
 
 @cli.command("sync", help="Deliver host branches to a running instance as host/<branch>")

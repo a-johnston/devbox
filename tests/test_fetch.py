@@ -29,6 +29,9 @@ def test_fetch_namespaces_branches_and_flags_watched_paths(repository: Path, clo
     assert set(result) == {"main", "plain", "risky"}
     assert (result["plain"].commits, result["plain"].watched) == (1, ())
     assert (result["main"].commits, result["main"].branch) == (0, None)
+    # Every tip reports its commit, including branches with nothing new.
+    assert result["main"].commit == host_main
+    assert result["plain"].commit == plain
     assert result["risky"].watched == (".devbox.toml", "hooks/a/run.sh")
     assert git(repository, "rev-parse", f"{NAMESPACE}plain") == plain
     for name in ("plain", "risky"):
@@ -91,7 +94,7 @@ def test_publish_moves_only_untouched_local_branches(
 ) -> None:
     tip = Tip(f"{NAMESPACE}feature", NEW, old, 2, True, (".devbox.toml",))
     assert publish(tip, NAMESPACE, "x", branches) == (
-        Fetched(tip.ref, 2, False, (".devbox.toml",), "x/feature", current),
+        Fetched(tip.ref, NEW, 2, False, (".devbox.toml",), "x/feature", current),
         expected,
     )
 
@@ -101,7 +104,7 @@ def test_publish_leaves_branches_without_new_work_alone(descends: bool) -> None:
     # Already landed, or the guest dropped all new work: an existing local branch keeps it.
     tip = Tip(f"{NAMESPACE}feature/nested", NEW, OLD, 0, descends, ())
     branches = local({"refs/heads/x/feature/nested": OLD})
-    assert publish(tip, NAMESPACE, "x", branches) == (Fetched(tip.ref, 0, not descends, (), None, False), None)
+    assert publish(tip, NAMESPACE, "x", branches) == (Fetched(tip.ref, NEW, 0, not descends, (), None, False), None)
 
 
 def test_publish_names_branches_under_the_prefix() -> None:

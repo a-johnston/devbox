@@ -23,6 +23,8 @@ from devbox.errors import DevboxError
 @dataclass(frozen=True)
 class Fetched:
     ref: str
+    # The branch tip as fetched from the instance.
+    commit: str
     commits: int
     rewritten: bool
     # Changed image inputs and manifest-declared paths, relative to the repository root.
@@ -148,7 +150,7 @@ def publish(tip: Tip, namespace: str, prefix: str, local: LocalBranches) -> tupl
     branch = f"{prefix}/{tip.ref.removeprefix(namespace)}" if tip.commits else None
     current, expected = _branch_update(f"refs/heads/{branch}", tip, local) if branch else (False, None)
     # Rewritten since the last fetch: an earlier review no longer applies.
-    return Fetched(tip.ref, tip.commits, not tip.descends, tip.watched, branch, current), expected
+    return Fetched(tip.ref, tip.new, tip.commits, not tip.descends, tip.watched, branch, current), expected
 
 
 def _branch_update(ref: str, tip: Tip, local: LocalBranches) -> tuple[bool, str | None]:
@@ -207,14 +209,19 @@ class HostCheckout:
         )
 
 
-def landing_target(checkout: HostCheckout, fetched: Fetched) -> str:
-    """The branch a fetched branch lands on; refuses anything that could lose or stash work."""
+def landing_target(checkout: HostCheckout, fetched: Fetched, onto: str | None = None) -> str:
+    """The branch a fetched branch lands on; refuses anything that could lose or stash work.
+
+    onto names the branch the caller expects to land on, which must already be checked out.
+    """
     branch = fetched.branch
     if branch is None or not fetched.branch_current:
         raise DevboxError("Cannot land: the fetched local branch is unavailable or changed locally")
     source = f"refs/heads/{branch}"
     if checkout.busy:
         raise DevboxError(f"Cannot land in {checkout.path}: a Git operation is already in progress")
+    if onto is not None and checkout.head != f"refs/heads/{onto}":
+        raise DevboxError(f"Cannot land in {checkout.path}: check out {onto} first")
     if checkout.head is None or not checkout.head.startswith("refs/heads/"):
         raise DevboxError(f"Cannot land in {checkout.path}: check out a target branch first")
     if checkout.head == source:
@@ -268,8 +275,12 @@ class Repository(ABC):
         """Diff from the merge base with the current HEAD, using the user's pager."""
 
     @abstractmethod
-    def land(self, fetched: Fetched) -> Landed:
-        """Rebase and fast-forward merge a published branch, then delete the landed local branch."""
+    def land(self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False) -> Landed:
+        """Rebase and fast-forward merge a published branch, then delete the landed local branch.
+
+        onto must be the checked-out branch, if given. A conflicting rebase is left in progress
+        for the user, unless abort_on_conflict restores the checkout and fails instead.
+        """
 
     @abstractmethod
     def bundle(self, branches: Sequence[str], base: str) -> Delivery:
@@ -337,15 +348,21 @@ class Git(Repository):
         argv = ["git", "-C", str(self.path), "diff", *options, f"HEAD...{ref}", "--"]
         os.execvpe("git", argv, git_environment())
 
-    def land(self, fetched: Fetched) -> Landed:
-        # A failed rebase deliberately stays in progress in the host checkout. Never run Git
-        # in the instance clone, reset a locally modified branch, or stash the user's work.
+    def land(self, fetched: Fetched, *, onto: str | None = None, abort_on_conflict: bool = False) -> Landed:
+        # A failed rebase stays in progress in the host checkout unless nobody is there to resolve
+        # it. Never run Git in the instance clone, reset a locally modified branch, or stash the
+        # user's work.
         checkout = HostCheckout.read(self.path, fetched.ref)
-        target = landing_target(checkout, fetched)
+        target = landing_target(checkout, fetched, onto)
         branch = str(fetched.branch)
         try:
             git(self.path, "rebase", "--no-autostash", "--no-update-refs", f"refs/heads/{target}", branch)
         except DevboxError as exc:
+            if abort_on_conflict:
+                # Aborting returns to the rebased branch; the user's checkout stays on the target.
+                git(self.path, "rebase", "--abort")
+                git(self.path, "checkout", "--quiet", target)
+                raise DevboxError("Cannot land: rebase conflict; the checkout was restored") from exc
             raise DevboxError(
                 f"{exc}\nRebase failed in {self.path}; any rebase state has been left intact. "
                 f"Target branch: {target!r}; local branch: {branch!r}. "

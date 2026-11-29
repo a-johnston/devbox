@@ -112,6 +112,15 @@ def tmux_config(id: str, project: str, harness: str) -> str:
     )
 
 
+def harness_digest(directory: Path) -> str:
+    """Content of a profile's build context, as _build copies it (without __pycache__)."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in directory.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+        digest.update(f"{path.relative_to(directory).as_posix()}\0".encode())
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
 def containerfile_base(file: Path) -> str:
     """The external image a Containerfile's final stage builds on, or "" if unknown."""
     defaults: dict[str, str] = {}
@@ -179,8 +188,9 @@ class App:
             {
                 "files": files,
                 "runtime": (ASSETS / "runtime/Containerfile").read_text(),
-                # A profile's install steps (e.g. an added ACP adapter) must not reuse an old image.
-                "harness": (harness.directory / "Containerfile").read_text() if harness else None,
+                # The profile's build context (its Containerfile and whatever it COPYs) must not
+                # reuse an image built from an older version.
+                "harness": harness_digest(harness.directory) if harness else None,
                 "args": args,
                 "platform": host_platform(),
                 "ownership": self.image_owner,

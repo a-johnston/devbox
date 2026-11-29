@@ -1,4 +1,5 @@
 import json
+import shutil
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -208,11 +209,19 @@ def test_unsupported_host_fails_before_building(
     assert engine.build_scopes == 0
 
 
-def test_harness_install_steps_select_a_new_prepared_image(project: Project, harness: Harness, tmp_path: Path) -> None:
+@pytest.mark.parametrize("changed_file", ["Containerfile", "launcher.mjs"])
+def test_harness_build_context_selects_a_new_prepared_image(
+    project: Project, harness: Harness, tmp_path: Path, changed_file: str
+) -> None:
     app = App(FakeEngine(), Store(tmp_path / "state"), FakeGit())
-    changed = tmp_path / "changed"
-    changed.mkdir()
-    (changed / "Containerfile").write_text((harness.directory / "Containerfile").read_text() + "RUN true\n")
-    before = app._prepared_image(project, harness, {}, {})
-    assert app._prepared_image(project, replace(harness, directory=changed), {}, {}) != before
-    assert app._prepared_image(project, harness, {}, {}) == before
+    profile = tmp_path / "profile"
+    shutil.copytree(harness.directory, profile, ignore=shutil.ignore_patterns("__pycache__"))
+    copied = replace(harness, directory=profile)
+    before = app._prepared_image(project, copied, {}, {})
+    # Bytecode is not part of the build context.
+    (profile / "__pycache__").mkdir()
+    (profile / "__pycache__/hooks.cpython.pyc").write_bytes(b"cache")
+    assert app._prepared_image(project, copied, {}, {}) == before
+    # The Containerfile and the files it COPYs are.
+    (profile / changed_file).write_text((profile / changed_file).read_text() + "\n// changed\n")
+    assert app._prepared_image(project, copied, {}, {}) != before

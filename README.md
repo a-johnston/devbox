@@ -34,6 +34,7 @@ devbox attach [id]                                # attach to the harness (recov
 devbox shell [id]                                 # attach to an existing instance in a non-root bash shell
 devbox exec id [-t] [--] command ...              # run a command as the agent in the instance's working directory
 devbox acp id                                     # serve the instance's harness over ACP on stdio
+devbox host-address [--json]                      # print the address containers use to reach the host
 
 devbox ls                                         # list running and stopped managed containers
 devbox sessions                                   # list saved conversations, including removed containers
@@ -250,7 +251,8 @@ and everything else they print goes to stderr. Failures still print `devbox: ...
 and leave stdout empty. `new --json` implies `--detach` and prints `id`, `workdir`, `harness`, `branch` and `base`.
 `fetch --json` lists every branch of the clone, including unchanged ones (`"branch": null`), with its `ref`, tip
 `commit`, `commits`, `rewritten`, `watched`, `branch` and `branch_current`. `land --json` prints the `target`,
-the `fetched` tip and the `rebased` tip, and never asks whether to sync (pass `--no-sync` to skip it).
+the `fetched` tip and the `rebased` tip. It syncs the landed target to the project's instances without asking, as when not on
+a terminal, unless `--no-sync` is passed.
 
 `devbox land --onto <branch>` refuses, before rebasing anything, unless `<branch>` is the host checkout's
 current branch. Without a terminal on stdin and stdout, or with `--json`, a conflicting rebase is aborted instead of

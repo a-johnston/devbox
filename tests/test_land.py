@@ -74,7 +74,7 @@ def test_conflicting_land_aborts_and_leaves_checkout_and_branch_intact(repositor
     feature = publish(repository, "feature", {"conflict": "guest"})
     original = git(repository, "rev-parse", feature.ref)
     host = commit(repository, "main", {"conflict": "host"})
-    with pytest.raises(DevboxError, match="rebase conflict; the checkout was restored"):
+    with pytest.raises(DevboxError, match=r"rebase conflict in conflict; the checkout was restored.*devbox land.*devbox sync"):
         Git(repository).land(feature, abort_on_conflict=True)
     assert git(repository, "status", "--porcelain") == ""
     assert not (repository / ".git/rebase-merge").exists()
@@ -84,6 +84,24 @@ def test_conflicting_land_aborts_and_leaves_checkout_and_branch_intact(repositor
     # The landed local branch survives, unchanged, so the user can retry.
     assert git(repository, "rev-parse", "refs/heads/x/feature") == original
     assert (repository / "conflict").read_text() == "host"
+
+
+def test_refused_rebase_reports_its_cause_and_leaves_the_checkout_alone(repository: Path) -> None:
+    feature = publish(repository, "feature", {"guest": "new"})
+    original = git(repository, "rev-parse", feature.ref)
+    main = commit(repository, "main", {"host": "new"})
+    hook = repository / ".git/hooks/pre-rebase"
+    hook.write_text("#!/bin/sh\necho 'rebasing is forbidden here' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(DevboxError, match="rebasing is forbidden here") as exc:
+        Git(repository).land(feature, abort_on_conflict=True)
+    assert "no rebase in progress" not in str(exc.value)
+    assert "conflict" not in str(exc.value)
+    assert git(repository, "status", "--porcelain") == ""
+    assert git(repository, "branch", "--show-current") == "main"
+    assert git(repository, "rev-parse", "main") == main
+    assert not (repository / ".git/rebase-merge").exists()
+    assert git(repository, "rev-parse", "refs/heads/x/feature") == original
 
 
 def test_land_onto_refuses_a_branch_that_is_not_checked_out_before_rebasing(repository: Path) -> None:

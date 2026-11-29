@@ -99,10 +99,15 @@ function rewriteLine(line, text) {
 function relayLines(input, output, transform) {
   const decoder = new StringDecoder("utf8");
   let pending = "";
+  let draining = false;
   const write = (chunk) => {
-    if (!output.write(chunk)) {
+    if (!output.write(chunk) && !draining) {
+      draining = true;
       input.pause();
-      output.once("drain", () => input.resume());
+      output.once("drain", () => {
+        draining = false;
+        input.resume();
+      });
     }
   };
   input.on("data", (chunk) => {

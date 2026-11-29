@@ -257,3 +257,31 @@ test("a missing prompt file fails before starting the child", async (t) => {
   assert.match(result.stderr, /devbox-claude-acp: .*absent\.md/);
   assert.equal(result.stdout, "");
 });
+
+test("flooding a slow child neither warns about listeners nor loses lines", async (t) => {
+  const dir = temp(t);
+  const file = join(dir, "slow.mjs");
+  writeFileSync(
+    file,
+    `
+import { createInterface } from "node:readline";
+// Not reading for a while makes the wrapper's writes back up.
+await new Promise((resolve) => setTimeout(resolve, 500));
+let count = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => count++);
+rl.on("close", () => { process.stdout.write("count:" + count + "\\n"); process.exit(0); });
+`,
+  );
+  // The child's pipe takes ~128 KB before writes report backpressure. A short first line keeps that
+  // point inside a later chunk, so one chunk holds many backpressured writes.
+  const first = '{"a":"' + "x".repeat(990) + '"}\n';
+  const rest = '{"a":10}\n'.repeat(25_000);
+  const { child, done } = run(["--", process.execPath, file], first, { hold: true });
+  await new Promise((r) => setTimeout(r, 100));
+  child.stdin.end(rest);
+  const result = await done;
+  assert.equal(result.code, 0);
+  assert.doesNotMatch(result.stderr, /MaxListenersExceededWarning/);
+  assert.equal(result.stdout, "count:25001\n");
+});

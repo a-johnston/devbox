@@ -185,6 +185,11 @@ def compare(repository: Path, head: str, ref: str, new: str, old: str | None, wa
 IN_PROGRESS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")
 
 
+def rebase_in_progress(repository: Path) -> bool:
+    paths = git(repository, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge", "--git-path", "rebase-apply")
+    return any(Path(path).exists() for path in paths.splitlines())
+
+
 @dataclass(frozen=True)
 class HostCheckout:
     """The primary checkout's state that decides whether a fetched branch can land."""
@@ -358,11 +363,19 @@ class Git(Repository):
         try:
             git(self.path, "rebase", "--no-autostash", "--no-update-refs", f"refs/heads/{target}", branch)
         except DevboxError as exc:
-            if abort_on_conflict:
+            if abort_on_conflict and rebase_in_progress(self.path):
                 # Aborting returns to the rebased branch; the user's checkout stays on the target.
+                conflicts = git(self.path, "diff", "--name-only", "--diff-filter=U").split()
                 git(self.path, "rebase", "--abort")
                 git(self.path, "checkout", "--quiet", target)
-                raise DevboxError("Cannot land: rebase conflict; the checkout was restored") from exc
+                raise DevboxError(
+                    f"Cannot land: rebase conflict in {', '.join(conflicts) or 'unmerged paths'}; the checkout was "
+                    f"restored. Run devbox land from a terminal to resolve the conflict, or devbox sync {target!r} "
+                    "into the instance and fix it there."
+                ) from exc
+            if abort_on_conflict:
+                # The rebase never started (a pre-rebase hook, say): nothing to abort, and the cause is git's.
+                raise
             raise DevboxError(
                 f"{exc}\nRebase failed in {self.path}; any rebase state has been left intact. "
                 f"Target branch: {target!r}; local branch: {branch!r}. "

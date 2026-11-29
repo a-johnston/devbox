@@ -131,6 +131,14 @@ def test_claude_profile_serves_acp_with_the_host_matched_install() -> None:
     assert "claude-agent-acp" in (claude.directory / "Containerfile").read_text()
 
 
+def test_pi_profile_serves_acp_through_the_shared_auth_launcher() -> None:
+    pi = Harness.load(ASSETS / "harnesses/pi")
+    # Plain `pi` cannot select devbox's shared credential store; the launcher can.
+    assert pi.acp_command[:2] == ("devbox-pi", "--acp")
+    assert pi.acp_command[2:] == pi.command[1:]  # The same appended devbox instructions.
+    assert "@agentclientprotocol/sdk@" in (pi.directory / "Containerfile").read_text()
+
+
 # CLI handlers, with App stubbed.
 
 

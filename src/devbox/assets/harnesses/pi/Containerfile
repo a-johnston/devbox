@@ -9,6 +9,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && (command -v fd >/dev/null || ln -s /usr/bin/fdfind /usr/local/bin/fd) \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${HARNESS_VERSION}
+# For `devbox-pi --acp`; resolved from the launcher through /usr/local/lib/node_modules.
+ARG ACP_SDK_VERSION=2.6.0
+RUN npm install -g --ignore-scripts @agentclientprotocol/sdk@${ACP_SDK_VERSION} \
+    && rm -rf /root/.npm
 # Keep module resolution beside Pi's installed package; leave its full CLI intact.
 COPY launcher.mjs /usr/local/lib/node_modules/@earendil-works/pi-coding-agent/devbox-launcher.mjs
 RUN chmod 755 /usr/local/lib/node_modules/@earendil-works/pi-coding-agent/devbox-launcher.mjs \

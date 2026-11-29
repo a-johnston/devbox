@@ -10,8 +10,9 @@ from devbox.config import ASSETS
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Pi launcher tests require Node.js")
-def test_pi_launcher() -> None:
-    tests = Path(__file__).parent / "pi/launcher.test.mjs"
+@pytest.mark.parametrize("name", ["launcher", "acp"])
+def test_pi_launcher(name: str) -> None:
+    tests = Path(__file__).parent / f"pi/{name}.test.mjs"
     result = subprocess.run(["node", "--test", str(tests)], capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
 

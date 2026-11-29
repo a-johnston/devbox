@@ -62,6 +62,28 @@ Do not add an auth-file symlink as a workaround: an extension could use a differ
 Pi's own login-success text may still name its default auth path; the launcher prints the
 actual credential path at startup, and the SDK writes to that selected path.
 
+## ACP server
+
+`devbox-pi --acp` serves the [Agent Client Protocol](https://agentclientprotocol.com) on stdio, and is
+the profile's `acp_command` for `devbox acp`. It builds each session's runtime like the interactive
+launcher (shared auth, appended instructions, built-in extensions), so third-party adapters that
+spawn plain `pi --mode rpc`, and so cannot select the shared store, are not needed. Each ACP session
+is its own Pi runtime and saved conversation, which `devbox fork` can continue interactively.
+
+- `session/new` registers the client's `mcpServers` (stdio and Streamable HTTP; not SSE) through
+  `pi.registerMcpServer()` with `direct` exposure, so a coordinator's tools are declared to the model
+  rather than reachable only from codemode. Pi's own `mcp.json` servers load as usual.
+- `session/prompt` sends the content as one literal message: slash commands and prompt templates are
+  not expanded. It responds after the turn's updates: message and thought chunks, and tool calls with
+  their results. A Pi error fails the request; `session/cancel` aborts the turn (`cancelled`).
+- Project trust is never asked, since stdin is the protocol: unapproved project resources stay
+  disabled unless a saved decision, the `always` policy or `--approve` allows them.
+- Not supported: `session/load`, permission requests (the container is the boundary), images, and
+  model or mode selection, which follow the instance's settings.
+
+Only protocol messages reach stdout; the credential notice, diagnostics and anything an extension
+prints go to stderr. The ACP SDK is pinned in the Containerfile (`ACP_SDK_VERSION`).
+
 ## Optional host launcher
 
 Unmodified host Pi continues to use its own login. To opt into the same shared identity,

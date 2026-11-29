@@ -9,7 +9,7 @@ import pytest
 from devbox.app import App
 from devbox.config import ASSETS, Harness, Project
 from devbox.errors import DevboxError
-from devbox.state import Session, Store, seed_config, shared_config
+from devbox.state import Session, Store, build_files, seed_config, shared_config
 from tests.fakes import FakeEngine, FakeGit
 
 
@@ -41,6 +41,8 @@ def test_seed_drops_host_specific_settings(tmp_path: Path, claude: Harness) -> N
         json.dumps(
             {
                 "model": "opus",
+                "enabledPlugins": {"superpowers@official": True},
+                "extraKnownMarketplaces": {"side": {"source": {"source": "github", "repo": "a/b"}}},
                 "hooks": {"Stop": []},
                 "statusLine": {"command": "~/bin/status"},
                 "apiKeyHelper": "/usr/local/bin/key",
@@ -55,7 +57,11 @@ def test_seed_drops_host_specific_settings(tmp_path: Path, claude: Harness) -> N
     assert "omitted host-specific setting hooks" in messages
     assert "omitted host-specific setting permissions.additionalDirectories" in messages
     settings = json.loads((home / ".claude/settings.json").read_text())
-    assert settings == {"model": "opus", "permissions": {"allow": ["Bash(ls)"]}}
+    assert settings == {
+        "model": "opus",
+        "enabledPlugins": {"superpowers@official": True},
+        "permissions": {"allow": ["Bash(ls)"]},
+    }
     assert (home / ".claude/CLAUDE.md").read_text() == "instructions"
     # The host's global config (projects, MCP servers) is never copied.
     assert json.loads((home / ".claude/.claude.json").read_text()) == {"hasCompletedOnboarding": True}
@@ -66,6 +72,67 @@ def test_invalid_settings_fail(tmp_path: Path, claude: Harness) -> None:
     (claude.seed_dir / "settings.json").write_text("[]")
     with pytest.raises(DevboxError, match="settings.json is invalid"):
         seed_config(claude, tmp_path / "home")
+
+
+def write_plugin_config(seed_dir: Path, settings: dict[str, object], marketplaces: dict[str, object]) -> Path:
+    (seed_dir / "plugins").mkdir(parents=True)
+    (seed_dir / "settings.json").write_text(json.dumps(settings))
+    path = seed_dir / "plugins/known_marketplaces.json"
+    path.write_text(json.dumps({name: {"source": source} for name, source in marketplaces.items()}))
+    return path
+
+
+def test_build_files_lists_remote_marketplace_plugins(claude: Harness) -> None:
+    write_plugin_config(
+        claude.seed_dir,
+        {
+            "enabledPlugins": {
+                "superpowers@official": True,
+                "lsp@official": False,
+                "local@mine": True,
+                "orphan@gone": True,
+                "extra@side": True,
+                "bad id@official": True,
+                "pinned@ref": True,
+            },
+            "extraKnownMarketplaces": {"side": {"source": {"source": "git", "url": "https://example.com/m.git"}}},
+        },
+        {
+            "official": {"source": "github", "repo": "anthropics/claude-plugins-official"},
+            "mine": {"source": "directory", "path": "/Users/a/m"},
+            "ref": {"source": "github", "repo": "a/b", "ref": "v1"},
+        },
+    )
+    assert build_files(claude) == {
+        "claude-marketplaces.txt": "anthropics/claude-plugins-official\nhttps://example.com/m.git\n",
+        "claude-plugins.txt": "extra@side\nsuperpowers@official\n",
+    }
+    assert build_files(claude, no_config=True) == {}
+
+
+def test_build_files_without_plugins(claude: Harness) -> None:
+    claude.seed_dir.mkdir()
+    (claude.seed_dir / "settings.json").write_text('{"model": "opus"}')
+    assert build_files(claude) == {"claude-marketplaces.txt": "", "claude-plugins.txt": ""}
+
+
+@pytest.mark.parametrize("url", ["https://token@example.com/m.git", "https://example.com/m.git?t=1", "https://example.com/a b"])
+def test_build_files_refuses_secret_marketplace_urls(claude: Harness, url: str) -> None:
+    write_plugin_config(claude.seed_dir, {"enabledPlugins": {"p@m": True}}, {"m": {"source": "url", "url": url}})
+    with pytest.raises(DevboxError, match="Refusing to bake"):
+        build_files(claude)
+
+
+def test_build_files_ignores_symlinked_and_rejects_invalid_marketplaces(claude: Harness, tmp_path: Path) -> None:
+    path = write_plugin_config(claude.seed_dir, {"enabledPlugins": {"p@m": True}}, {"m": {"source": "github", "repo": "a/b"}})
+    real = tmp_path / "real.json"
+    path.rename(real)
+    path.symlink_to(real)
+    assert build_files(claude) == {"claude-marketplaces.txt": "", "claude-plugins.txt": ""}
+    path.unlink()
+    path.write_text("[")
+    with pytest.raises(DevboxError, match="is invalid"):
+        build_files(claude)
 
 
 def test_sessions_exclude_subagent_transcripts(tmp_path: Path, claude: Harness) -> None:

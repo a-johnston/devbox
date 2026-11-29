@@ -182,6 +182,11 @@ class Engine(ABC):
     def require_running(self) -> None: ...
 
     @abstractmethod
+    def host_address(self) -> str:
+        """The address guests use to reach a listener on the host, which is also the host address
+        to bind it to. Any other container on the same network can reach it too."""
+
+    @abstractmethod
     def image_exists(self, reference: str) -> bool: ...
 
     @abstractmethod

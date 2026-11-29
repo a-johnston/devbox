@@ -1,0 +1,1 @@
+[{"configuration":{"creationDate":"2026-11-28T21:16:45Z","labels":{"com.apple.container.resource.role":"builtin"},"mode":"nat","name":"default","options":{},"plugin":"container-network-vmnet"},"id":"default","status":{"ipv4Gateway":"192.168.64.1","ipv4Subnet":"192.168.64.0/24","ipv6Subnet":"fd60:f727:988a:e14e::/64"}}]

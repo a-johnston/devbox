@@ -114,3 +114,61 @@ def test_container_ids_include_unlabelled_and_stopped_containers(
     rows = [{"id": "running"}, {"id": "stopped", "status": {"state": "stopped"}}]
     monkeypatch.setattr(engine, "call", lambda *a, **kw: subprocess.CompletedProcess(a, 0, json.dumps(rows), ""))
     assert engine.container_ids() == {"running", "stopped"}
+
+
+NETWORK_LS = Path(__file__).parent.parent / "fixtures" / "apple-network-ls.json"
+
+
+def networks(monkeypatch: pytest.MonkeyPatch, payload: str, code: int = 0) -> list[tuple[str, ...]]:
+    calls: list[tuple[str, ...]] = []
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(tuple(command))
+        return subprocess.CompletedProcess(command, code, payload, "boom")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+def test_host_address_is_the_default_networks_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = networks(monkeypatch, NETWORK_LS.read_text())
+    assert AppleEngine().host_address() == "192.168.64.1"
+    assert calls == [("container", "network", "ls", "--format", "json")]
+
+
+def test_host_address_falls_back_to_the_subnets_first_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = json.loads(NETWORK_LS.read_text())
+    del rows[0]["status"]["ipv4Gateway"]
+    rows[0]["status"]["ipv4Subnet"] = "10.1.2.0/24"
+    networks(monkeypatch, json.dumps(rows))
+    assert AppleEngine().host_address() == "10.1.2.1"
+
+
+def test_host_address_ignores_other_networks(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = json.loads(NETWORK_LS.read_text())
+    other = {"id": "other", "status": {"ipv4Gateway": "172.16.0.1"}}
+    networks(monkeypatch, json.dumps([other, *rows]))
+    assert AppleEngine().host_address() == "192.168.64.1"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "[]",
+        json.dumps([{"id": "other", "status": {"ipv4Gateway": "172.16.0.1"}}]),
+        json.dumps([{"id": "default", "status": {}}]),
+        json.dumps([{"id": "default", "status": {"ipv4Gateway": "nonsense"}}]),
+        "not json",
+        "{}",
+    ],
+)
+def test_host_address_refuses_a_missing_or_unreadable_default_network(monkeypatch: pytest.MonkeyPatch, payload: str) -> None:
+    networks(monkeypatch, payload)
+    with pytest.raises(DevboxError, match="default network"):
+        AppleEngine().host_address()
+
+
+def test_host_address_reports_a_failing_network_listing(monkeypatch: pytest.MonkeyPatch) -> None:
+    networks(monkeypatch, "", code=1)
+    with pytest.raises(DevboxError, match="network failed: boom"):
+        AppleEngine().host_address()

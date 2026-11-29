@@ -356,3 +356,8 @@ def test_podman_warns_when_rootless_cgroupfs_ignores_limits(
     engine.require_running()
     engine.run(RunSpec("devbox-1", "img", 1, "1G", {}, (), {}))
     assert ("not enforced" in capsys.readouterr().err) is warned
+
+
+def test_podman_host_address_is_not_supported() -> None:
+    with pytest.raises(DevboxError, match="not supported"):
+        PodmanEngine().host_address()

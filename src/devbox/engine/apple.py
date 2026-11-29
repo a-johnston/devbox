@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import sys
@@ -54,6 +55,17 @@ class AppleEngine(Engine):
             raise DevboxError(
                 "Apple's container service is still unavailable after container system start" + (f": {detail}" if detail else "")
             )
+
+    def host_address(self) -> str:
+        """The default network's gateway is the host; older releases omit it, so its subnet's first host stands in."""
+        result = self.call("network", "ls", "--format", "json")
+        try:
+            status = next(row for row in json.loads(result.stdout) if row["id"] == "default")["status"]
+            if gateway := status.get("ipv4Gateway"):
+                return str(ipaddress.ip_address(gateway))
+            return str(next(ipaddress.ip_network(status["ipv4Subnet"]).hosts()))
+        except (ValueError, KeyError, TypeError, StopIteration) as exc:
+            raise DevboxError("Cannot determine the host address from Apple's default network") from exc
 
     def image_exists(self, reference: str) -> bool:
         result = self.call("image", "inspect", reference, check=False)

@@ -219,6 +219,11 @@ transcript beside it.
 `devbox exec` runs any command the same way, without credentials; `-t` allocates a terminal. Neither opens a path
 from the guest to the host: tools the coordinator serves to the agent need their own route into the container.
 
+`devbox host-address [--json]` prints the address guests use to reach a listener on the host (Apple: the default
+network's gateway, eg `192.168.64.1`), which is also the address to bind that listener to; `--json` prints
+`{"address": "192.168.64.1"}`. Podman does not support it yet. Any other container on the same bridge can reach that
+address too, so a listener must authenticate its clients.
+
 ## Fetch, Review, and Land
 
 Containers create local branches and `devbox fetch` copies them into the host repo. Container

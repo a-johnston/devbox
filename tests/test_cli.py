@@ -75,6 +75,7 @@ def test_installed_devbox_entry_point() -> None:
         (["rm"], "_rm", dict(ids=[])),
         (["ls"], "_ls", dict(json_output=False)),
         (["sessions"], "_sessions", dict(json_output=False)),
+        (["host-address"], "_host_address", dict(json_output=False)),
         (["fetch"], "_fetch", dict(id=None, json_output=False)),
         (["review"], "_review", dict(id=None, branch=None, stat=False)),
         (["land"], "_land", dict(id=None, branch=None, sync=False, no_sync=False, onto=None, json_output=False)),
@@ -909,3 +910,21 @@ def test_main_restores_umask(tmp_path: Path) -> None:
         assert os.umask(0o022) == 0o022
     finally:
         os.umask(before)
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+def test_host_address_prints_the_bare_address_or_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], json_output: bool
+) -> None:
+    app = App(FakeEngine(), Store(tmp_path / "state"))
+    dispatch(parser().parse_args(["host-address", *(["--json"] if json_output else [])]), app)
+    out = capsys.readouterr().out
+    assert (json.loads(out) if json_output else out) == ({"address": "192.168.64.1"} if json_output else "192.168.64.1\n")
+
+
+def test_host_address_failure_prints_nothing_on_stdout(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    engine = FakeEngine()
+    engine.address = DevboxError("host-address is not supported on Podman yet")
+    with pytest.raises(DevboxError, match="not supported"):
+        dispatch(parser().parse_args(["host-address", "--json"]), App(engine, Store(tmp_path / "state")))
+    assert capsys.readouterr().out == ""

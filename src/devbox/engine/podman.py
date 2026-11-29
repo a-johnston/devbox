@@ -87,6 +87,9 @@ class PodmanEngine(Engine):
             raise DevboxError("Devbox requires Podman with cgroup v2")
         self.limits_ignored = manager == "cgroupfs"
 
+    def host_address(self) -> str:
+        raise DevboxError("host-address is not supported on Podman yet")
+
     def image_exists(self, reference: str) -> bool:
         result = self.call("image", "exists", reference, check=False)
         if result.returncode in (0, 1):

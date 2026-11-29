@@ -326,6 +326,14 @@ def _ls(app: App, *, json_output: bool) -> None:
             print(container_label(container))
 
 
+@cli.command("host-address", help="Print the address guests use to reach the host, and to bind a host listener to")
+@arg("--json", dest="json_output", action="store_true", help="Print the address as JSON")
+def _host_address(app: App, *, json_output: bool) -> None:
+    with stdout_to_stderr(json_output):
+        address = app.engine.host_address()
+    print(json.dumps({"address": address}) if json_output else address)
+
+
 @cli.command("sessions")
 @arg("--json", dest="json_output", action="store_true")
 def _sessions(app: App, *, json_output: bool) -> None:

@@ -117,12 +117,19 @@ class FakeEngine(Engine):
         self.stdout = ""
         # Per-call output instead, consumed in order.
         self.replies: list[str] = []
+        # What host_address returns, or raises.
+        self.address: str | DevboxError = "192.168.64.1"
 
     def call(self, *args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
         raise AssertionError("Application tests must not invoke backend CLI plumbing")
 
     def require_running(self) -> None:
         pass
+
+    def host_address(self) -> str:
+        if isinstance(self.address, DevboxError):
+            raise self.address
+        return self.address
 
     def image_exists(self, reference: str) -> bool:
         self.image_checks.append(reference)

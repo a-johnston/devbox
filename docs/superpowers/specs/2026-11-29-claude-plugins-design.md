@@ -52,10 +52,12 @@ in containers. Bring Claude to parity for plugins that come from a remote market
   plugins), runs `claude plugin marketplace add` and `claude plugin install` with
   `CLAUDE_CONFIG_DIR` pointing at `/opt/devbox/prepared/.claude`, then `chown`s it to `agent`.
   An empty placeholder `plugin-sources.txt` ships with the profile, like Pi's.
-- `adapt_seed` stops dropping `enabledPlugins` outright: it keeps the entries `build_files` would
-  install and drops the rest with a note each. `extraKnownMarketplaces` is still dropped (the
-  prepared `known_marketplaces.json` covers installed marketplaces). Hooks, `statusLine` and the
-  helper settings are still dropped.
+- `adapt_seed` stops dropping `enabledPlugins` and keeps it unchanged. (It only sees the copied
+  state directory, not the host's `known_marketplaces.json`, so it can't tell which entries were
+  installable; filtering would need a hook interface change.) Plugins from local marketplaces stay
+  listed but aren't installed; the real-container check confirms Claude tolerates that.
+  `extraKnownMarketplaces` is still dropped (the prepared `known_marketplaces.json` covers installed
+  marketplaces). Hooks, `statusLine` and the helper settings are still dropped.
 - README "Config and Credentials" and the harness docs say Claude installs remote marketplace
   plugins like Pi installs packages.
 

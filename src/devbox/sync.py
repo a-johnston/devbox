@@ -24,15 +24,21 @@ _BUSY = f"""busy() {{
     echo 0
 }}"""
 
+# INSPECT's arguments after the checkout for host branches: the bundle's refs are host branches,
+# delivered as host/<branch>. Another instance's branches are bundled from where the host copied
+# them, refs/devbox/<id>/, and delivered under a name prefix as host/<short-instance>/<branch>.
+HOST_BRANCHES = ("refs/heads/", "")
+
 # Runs in the guest as the agent. Unpacks the bundle on stdin (if any) into host/* refs, then
-# reports the clone's state, one fact per line. Arguments: the checkout, then
-# "host:<branch>:<commit>" (set host/<branch> to a commit the clone already has; if it no longer
-# does, host/<branch> stays unset), "branch:<name>" (report a branch) and "commit:<sha>"
-# (report the commit if the clone has it).
+# reports the clone's state, one fact per line. Arguments: the checkout, the bundle's ref prefix,
+# the name prefix to deliver under (see HOST_BRANCHES), then "host:<branch>:<commit>" (set
+# host/<branch> to a commit the clone already has; if it no longer does, host/<branch> stays
+# unset), "branch:<name>" (report a branch) and "commit:<sha>" (report the commit if the clone
+# has it). Branch names in these include the name prefix.
 INSPECT = f"""
-c=$1; shift
+c=$1; from=$2; under=$3; shift 3
 b=$(mktemp) && base64 -d > "$b" || exit 1
-s=0; [ -s "$b" ] && {{ git -C "$c" fetch --quiet --no-tags "$b" "+refs/heads/*:{SYNCED}*"; s=$?; }}
+s=0; [ -s "$b" ] && {{ git -C "$c" fetch --quiet --no-tags "$b" "+$from*:{SYNCED}$under*"; s=$?; }}
 rm -f "$b"; [ $s -eq 0 ] || exit $s
 cd "$c" || exit 1
 {_BUSY}

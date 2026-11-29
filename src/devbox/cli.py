@@ -406,7 +406,9 @@ def printable(value: str) -> str:
     return "".join(c if c.isprintable() else repr(c)[1:-1] for c in value)
 
 
-def _fetched(app: App, id: str | None) -> tuple[str, list[Fetched]]:
+def _clone(app: App, id: str | None) -> str:
+    """An instance with a repository clone, including a removed container's; a picker without id."""
+
     def label(instance: str) -> str:
         metadata = app.store.metadata(instance)
         return f"{instance}  {metadata.get('harness')}  {metadata.get('project')}"
@@ -417,7 +419,11 @@ def _fetched(app: App, id: str | None) -> tuple[str, list[Fetched]]:
         matches = [i for i in saved if i == id] or [i for i in saved if i.removeprefix("devbox-").startswith(id)]
         if len(matches) == 1 and matches[0] not in clones:
             raise DevboxError(f"{matches[0]} has no repository clone")
-    instance = match(clones, id, "Instances", lambda i: i, label)
+    return match(clones, id, "Instances", lambda i: i, label)
+
+
+def _fetched(app: App, id: str | None) -> tuple[str, list[Fetched]]:
+    instance = _clone(app, id)
     fetched = app.fetch(instance)
     if not fetched:
         print(f"{instance} has no branches.")
@@ -560,7 +566,19 @@ def _land_selected(
     help="Also replace local branches that are diverged from or ahead of the host's "
     "(old tips are reported; uncommitted changes are never discarded)",
 )
-def _sync(app: App, *, id: list[str], branch: list[str], force: bool) -> None:
+@arg(
+    "--from",
+    dest="source",
+    metavar="ID",
+    help="Deliver another instance's branches (-b), as host/<short-instance>/<branch>, without "
+    "publishing them as host branches; the instance may be a removed container",
+    completer=complete_ids(),
+)
+def _sync(app: App, *, id: list[str], branch: list[str], force: bool, source: str | None) -> None:
+    if source is not None:
+        if not branch:
+            raise DevboxError("name the branches to deliver from another instance with -b")
+        source = _clone(app, source)
     running = _containers(app, running=True)
     if id:
         containers = list(dict.fromkeys(match(running, value, "Containers", lambda c: c.id, container_label) for value in id))
@@ -569,7 +587,7 @@ def _sync(app: App, *, id: list[str], branch: list[str], force: bool) -> None:
     failed = 0
     for container in containers:
         try:
-            lines = app.sync(container, branch, force=force)
+            lines = app.sync(container, branch, force=force, source=source)
         except DevboxError as exc:
             failed += 1
             lines = [f"not synced: {exc}"]

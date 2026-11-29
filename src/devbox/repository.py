@@ -272,6 +272,10 @@ class Repository(ABC):
         """Only the author identity crosses over: no credential helpers, hooks or rewrites."""
 
     @abstractmethod
+    def copy(self, clone: Path, namespace: str) -> None:
+        """Copy clone branches as refs under namespace, pruning deleted ones; publish nothing."""
+
+    @abstractmethod
     def fetch(self, clone: Path, namespace: str, watched: Sequence[str], *, branch_prefix: str) -> list[Fetched]:
         """Copy clone refs under namespace; publish new work under a concise local prefix."""
 
@@ -288,8 +292,9 @@ class Repository(ABC):
         """
 
     @abstractmethod
-    def bundle(self, branches: Sequence[str], base: str) -> Delivery:
-        """Bundle branches, omitting history the clone already has from base."""
+    def bundle(self, branches: Sequence[str], base: str, *, namespace: str = "refs/heads/") -> Delivery:
+        """Bundle branches (refs under namespace: local branches, or a copied instance's),
+        omitting history the clone already has from base."""
 
 
 class Git(Repository):
@@ -320,8 +325,7 @@ class Git(Repository):
                 env[f"GIT_AUTHOR_{name}"] = env[f"GIT_COMMITTER_{name}"] = value
         return env
 
-    def fetch(self, clone: Path, namespace: str, watched: Sequence[str], *, branch_prefix: str) -> list[Fetched]:
-        before = refs(self.path, namespace)
+    def copy(self, clone: Path, namespace: str) -> None:
         git(
             self.path,
             "-c",
@@ -335,6 +339,10 @@ class Git(Repository):
             str(git_directory(clone)),
             f"+refs/heads/*:{namespace}*",
         )
+
+    def fetch(self, clone: Path, namespace: str, watched: Sequence[str], *, branch_prefix: str) -> list[Fetched]:
+        before = refs(self.path, namespace)
+        self.copy(clone, namespace)
         # Snapshot the primary checkout's current HEAD, not the instance's creation base.
         # Triple-dot diffs use each branch's merge base and exclude host-only changes.
         head = git(self.path, "rev-parse", "--verify", "HEAD").strip()
@@ -389,15 +397,16 @@ class Git(Repository):
         git(self.path, "branch", "--delete", "--", branch)
         return Landed(target, str(checkout.tip), rebased)
 
-    def bundle(self, branches: Sequence[str], base: str) -> Delivery:
-        names = [f"refs/heads/{branch}" for branch in branches]
+    def bundle(self, branches: Sequence[str], base: str, *, namespace: str = "refs/heads/") -> Delivery:
+        names = [f"{namespace}{branch}" for branch in branches]
         tips = refs(self.path, *names)
         for name in names:
             if name not in tips:
-                raise DevboxError(f"No branch {name.removeprefix('refs/heads/')} in {self.path}")
+                where = self.path if namespace == "refs/heads/" else namespace
+                raise DevboxError(f"No branch {name.removeprefix(namespace)} in {where}")
         # A bundle that excludes base drops refs at or behind it, so those are delivered by name.
         merged = refs(self.path, f"--merged={base}", *names)
-        known = {name.removeprefix("refs/heads/"): tips[name] for name in names if name in merged}
+        known = {name.removeprefix(namespace): tips[name] for name in names if name in merged}
         beyond = [name for name in names if name not in merged]
         if not beyond:
             return Delivery("", known)

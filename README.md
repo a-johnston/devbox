@@ -28,6 +28,7 @@ devbox land [id] [branch] [--onto branch] [--json]  # fetch, rebase onto the cur
 
 devbox fetch [id] [--json]                        # fetch new work as local <instance id>/<branch>
 devbox sync [id ...] [-b branch ...] [--force]    # deliver host branches to instances as host/<branch>
+devbox sync id ... --from source -b branch ...    # deliver another instance's branches as host/<source>/<branch>
 devbox put id path ...                            # copy host files into the instance's /devbox/inbox
 devbox get id [path ...]                          # copy files from its /devbox/outbox (or any path)
 devbox attach [id]                                # attach to the harness (recovering it if needed), or open a shell
@@ -267,6 +268,13 @@ moved branch is reported with its old tip, and the report is also left in the in
 `~/.devbox/sync.txt` for the agent. `--force` also replaces container branches that are diverged
 from or ahead of the host's. Uncommitted changes and in-progress Git operations are never overridden,
 and replaced tips remain in the reflog.
+
+`devbox sync id ... --from source -b branch ...` delivers another instance's branches instead, as
+`host/<short-source>/<branch>` (for example `host/teal/feature`), without publishing them as host branches:
+they are copied from the source's clone into the host repository's hidden `refs/devbox/<source>/` refs, as
+`fetch` does, and bundled from there. The source must be an instance of the same project. It may be a removed
+container, since its clone is kept. Coordinators use this to hand work from one agent to another without
+touching the host checkout.
 
 By default, `devbox land` asks to sync the target branch with the landed changes in every running
 instance of the project. Accepts `--sync` or `--no-sync` to skip the question.

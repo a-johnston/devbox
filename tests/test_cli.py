@@ -79,7 +79,7 @@ def test_installed_devbox_entry_point() -> None:
         (["fetch"], "_fetch", dict(id=None, json_output=False)),
         (["review"], "_review", dict(id=None, branch=None, stat=False)),
         (["land"], "_land", dict(id=None, branch=None, sync=False, no_sync=False, onto=None, json_output=False)),
-        (["sync"], "_sync", dict(id=[], branch=[], force=False)),
+        (["sync"], "_sync", dict(id=[], branch=[], force=False, source=None)),
         (["put", "box", "file"], "_put", dict(id="box", paths=["file"], directory=None, force=False)),
         (["get", "box"], "_get", dict(id="box", paths=[], to=Path("."), force=False)),
         (["fork"], "_fork", dict(session=None, project=None, source=None, detach=False, no_config=False, allow_root=False)),
@@ -497,14 +497,34 @@ def test_sync_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sync = Mock(return_value=["main: up to date"])
     monkeypatch.setattr(app, "sync", sync)
     dispatch(parser().parse_args(["sync", "aabb", "-b", "main", "--branch", "other"]), app)
-    sync.assert_called_once_with(first, ["main", "other"], force=False)
+    sync.assert_called_once_with(first, ["main", "other"], force=False, source=None)
     sync.reset_mock()
     dispatch(parser().parse_args(["sync", "aabb", "devbox-ccdd", "aabb", "--force"]), app)
-    assert sync.call_args_list == [call(first, [], force=True), call(second, [], force=True)]
+    assert sync.call_args_list == [
+        call(first, [], force=True, source=None),
+        call(second, [], force=True, source=None),
+    ]
     sync.reset_mock()
     monkeypatch.setattr(cli, "select_many", lambda items, *a: [items[1]])
     dispatch(parser().parse_args(["sync"]), app)  # Only running containers are offered.
-    sync.assert_called_once_with(second, [], force=False)
+    sync.assert_called_once_with(second, [], force=False, source=None)
+
+
+def test_sync_from_another_instance_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = FakeEngine()
+    target = Container("devbox-aabb", "running", "project", "pi", "now")
+    engine.rows = [target]
+    app = App(engine, Store(tmp_path))
+    # The source may be a removed container: only its saved clone is needed.
+    monkeypatch.setattr(app.store, "clones", lambda: ["devbox-aabb", "devbox-ccdd"])
+    monkeypatch.setattr(app.store, "saved", lambda: ["devbox-aabb", "devbox-ccdd"])
+    monkeypatch.setattr(app.store, "metadata", lambda id: {})
+    sync = Mock(return_value=["ccdd/work: delivered as host/ccdd/work (no local branch)"])
+    monkeypatch.setattr(app, "sync", sync)
+    dispatch(parser().parse_args(["sync", "aabb", "--from", "ccdd", "-b", "work"]), app)
+    sync.assert_called_once_with(target, ["work"], force=False, source="devbox-ccdd")
+    with pytest.raises(DevboxError, match="-b"):
+        dispatch(parser().parse_args(["sync", "aabb", "--from", "ccdd"]), app)
 
 
 def test_sync_continues_past_a_failing_instance(
@@ -516,7 +536,7 @@ def test_sync_continues_past_a_failing_instance(
     engine.rows = [first, second]
     app = App(engine, Store(tmp_path))
 
-    def sync(container: Container, branches: list[str], *, force: bool) -> list[str]:
+    def sync(container: Container, branches: list[str], *, force: bool, source: str | None) -> list[str]:
         if container is first:
             raise DevboxError("detached")
         return ["main: up to date"]

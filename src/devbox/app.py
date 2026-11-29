@@ -718,10 +718,15 @@ class App:
         rewrites: Sequence[tuple[str, str, str]] = (),
         *,
         force: bool = False,
+        source: str | None = None,
     ) -> list[str]:
         """Deliver host branches to a running instance as host/<branch>, then update its
         local branches where that loses nothing; returns one report line per branch, also
         left in the instance's ~/.devbox/sync.txt for the agent.
+
+        With a source instance of the same project (running or removed), its branches are
+        delivered instead, as host/<short-source>/<branch>: they are copied from its clone into
+        the host repository's refs/devbox/<source>/ refs, never published as host branches.
 
         The bundle is built in the host repository and unpacked by Git in the guest, which
         reports the clone's state; the host decides what is safe to move, and the guest moves
@@ -732,14 +737,20 @@ class App:
         if container.state != "running":
             raise DevboxError(f"{container.id} is stopped; sync needs a running container")
         metadata = self._repository_metadata(container.id)
-        branches = branches or ([metadata["branch"]] if metadata.get("branch") else [])
-        if not branches:
-            raise DevboxError(f"{container.id} started from a detached HEAD; name branches to sync")
-        delivery = self.git(Path(metadata["root"])).bundle(branches, metadata["base"])
+        if source is None:
+            branches = branches or ([metadata["branch"]] if metadata.get("branch") else [])
+            if not branches:
+                raise DevboxError(f"{container.id} started from a detached HEAD; name branches to sync")
+            delivery = self.git(Path(metadata["root"])).bundle(branches, metadata["base"])
+            prefixes: tuple[str, str] = sync.HOST_BRANCHES
+        else:
+            branches, delivery, prefixes = self._from_instance(source, container.id, metadata, branches)
         # Instances created before the workspace move mount their clone at the checkout.
         checkout = metadata.get("workspace", metadata["checkout"])
         arguments = sync.inspect_arguments(delivery, branches, rewrites)
-        inspected = self.engine.exec(container.id, "sh", "-c", sync.INSPECT, "sh", checkout, *arguments, input=delivery.data)
+        inspected = self.engine.exec(
+            container.id, "sh", "-c", sync.INSPECT, "sh", checkout, *prefixes, *arguments, input=delivery.data
+        )
         steps = sync.plan(sync.GuestClone.parse(inspected.stdout), branches, rewrites, force=force)
         moves = [step.argument for step in steps if isinstance(step, sync.Move)]
         results = self.engine.exec(container.id, "sh", "-c", sync.APPLY, "sh", checkout, *moves) if moves else None
@@ -751,6 +762,25 @@ class App:
                 "".join(f"{line}\n" for line in [f"Last devbox sync, {stamp}, of {checkout}:", *lines])
             )
         return lines
+
+    def _from_instance(
+        self, source: str, target: str, metadata: dict[str, Any], branches: list[str]
+    ) -> tuple[list[str], repository.Delivery, tuple[str, str]]:
+        """What sync delivers from another instance: the delivered names, the bundle and
+        INSPECT's prefixes. The source's clone is read on the host, as by fetch."""
+        if not branches:
+            raise DevboxError(f"name the branches to deliver from {source}")
+        if source == target:
+            raise DevboxError(f"{target} cannot sync from itself")
+        if self._repository_metadata(source)["root"] != metadata["root"]:
+            raise DevboxError(f"{source} belongs to a different project than {target}")
+        namespace = f"refs/devbox/{source}/"
+        host = self.git(Path(metadata["root"]))
+        host.copy(self.store.directory(source) / "repo", namespace)
+        delivery = host.bundle(branches, metadata["base"], namespace=namespace)
+        under = f"{source.removeprefix('devbox-')}/"
+        known = {f"{under}{name}": commit for name, commit in delivery.known.items()}
+        return [f"{under}{name}" for name in branches], replace(delivery, known=known), (namespace, under)
 
     def put(
         self,

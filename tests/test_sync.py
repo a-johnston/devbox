@@ -12,7 +12,7 @@ from devbox.engine import Container
 from devbox.errors import DevboxError
 from devbox.repository import Delivery, Git, Started
 from devbox.state import Session, Store
-from devbox.sync import APPLY, INSPECT, MISSING, GuestBranch, GuestClone, Move, inspect_arguments, plan, report
+from devbox.sync import APPLY, HOST_BRANCHES, INSPECT, MISSING, GuestBranch, GuestClone, Move, inspect_arguments, plan, report
 from tests.fakes import BASE, FakeEngine, FakeGit
 from tests.repos import commit, git
 
@@ -189,6 +189,7 @@ def test_inspect_delivers_host_branches_and_reports_the_clone(repository: Path, 
     output = guest(
         INSPECT,
         clone,
+        *HOST_BRANCHES,
         *inspect_arguments(delivery, ["main", "same", "ahead", "nowhere"], [("work", base, ahead)]),
         f"host:lost:{'f' * 40}",  # A known commit the clone no longer has.
         "branch:lost",
@@ -210,6 +211,36 @@ def test_inspect_delivers_host_branches_and_reports_the_clone(repository: Path, 
         },
         commits={ahead},
     )
+
+
+def instance_refs(repository: Path, namespace: str, **targets: str) -> None:
+    """Stand-in for a copy of an instance's branches into the host repository's namespace."""
+    lines = "".join(f"create {namespace}{name} {commit}\n" for name, commit in targets.items())
+    subprocess.run(["git", "-C", str(repository), "update-ref", "--stdin"], input=lines, text=True, check=True)
+
+
+def test_inspect_delivers_another_instances_branches_under_its_prefix(repository: Path, clone: Path) -> None:
+    base = git(repository, "rev-parse", "main")
+    work = git(repository, "commit-tree", "-m", "teal's work", "-p", base, f"{base}^{{tree}}")
+    namespace = "refs/devbox/devbox-teal/"
+    instance_refs(repository, namespace, work=work, same=base)
+    delivery = Git(repository).bundle(["work", "same"], base, namespace=namespace)
+    known = {f"teal/{name}": commit for name, commit in delivery.known.items()}
+    output = guest(
+        INSPECT,
+        clone,
+        namespace,
+        "teal/",
+        *inspect_arguments(replace(delivery, known=known), ["teal/work", "teal/same"], []),
+        data=delivery.data,
+    )
+    assert GuestClone.parse(output).branches == {
+        "teal/work": GuestBranch(None, work, False, False),
+        "teal/same": GuestBranch(None, base, False, False),
+    }
+    assert git(clone, "rev-parse", "refs/remotes/host/teal/work") == work
+    # The clone's own branches are untouched, even one with the same name.
+    assert set(git(clone, "for-each-ref", "--format=%(refname)", "refs/heads/").split()) == {"refs/heads/main"}
 
 
 def test_apply_moves_branches_whose_facts_still_hold(clone: Path, tmp_path: Path) -> None:
@@ -261,6 +292,20 @@ def test_bundle_delivers_branches_at_or_behind_base_by_name(repository: Path, tm
 def test_bundle_refuses_missing_branches(repository: Path) -> None:
     with pytest.raises(DevboxError, match="No branch missing"):
         Git(repository).bundle(["missing"], git(repository, "rev-parse", "main"))
+    with pytest.raises(DevboxError, match="No branch missing"):
+        Git(repository).bundle(["missing"], git(repository, "rev-parse", "main"), namespace="refs/devbox/devbox-x/")
+
+
+def test_bundle_from_a_namespace(repository: Path, tmp_path: Path) -> None:
+    base = git(repository, "rev-parse", "main")
+    work = git(repository, "commit-tree", "-m", "x's work", "-p", base, f"{base}^{{tree}}")
+    instance_refs(repository, "refs/devbox/devbox-x/", work=work, same=base)
+    delivery = Git(repository).bundle(["work", "same"], base, namespace="refs/devbox/devbox-x/")
+    assert delivery.known == {"same": base}
+    data = tmp_path / "data.bundle"
+    data.write_bytes(base64.b64decode(delivery.data))
+    heads = git(repository, "bundle", "list-heads", str(data)).splitlines()
+    assert [line.split()[1] for line in heads] == ["refs/devbox/devbox-x/work"]
 
 
 # Instances: what they are told, where forks start, and which branches App.sync delivers.
@@ -313,6 +358,57 @@ def test_sync_refusals(project: Project, harness: Harness, tmp_path: Path) -> No
         app.sync(running(detached), [])
 
 
+def test_sync_from_another_instance(project: Project, harness: Harness, tmp_path: Path) -> None:
+    engine = FakeEngine()
+    repository = FakeGit()
+    app = App(engine, Store(tmp_path / "state"), repository)
+    source = app.new(project, harness, no_config=True)
+    target = app.new(project, harness, no_config=True)
+    short = source.removeprefix("devbox-")
+    namespace = f"refs/devbox/{source}/"
+    repository.delivery = Delivery("BUNDLE", {"same": BASE})
+    engine.execs.clear()
+    repository.calls.clear()
+    engine.replies = [
+        f"head refs/heads/main\nbusy 0\ndirty 0\nbranch {short}/work - {NEW} 0 0\nbranch {short}/same - {BASE} 0 0\n"
+    ]
+    assert app.sync(running(target), ["work", "same"], source=source) == [
+        f"{short}/work: delivered as host/{short}/work (no local branch)",
+        f"{short}/same: delivered as host/{short}/same (no local branch)",
+    ]
+    # The source's clone is read on the host (it may be a removed container's); nothing is
+    # published as a host branch, and only the target runs anything.
+    assert repository.calls == [
+        ("copy", project.root, app.store.directory(source) / "repo", namespace),
+        ("bundle", project.root, ["work", "same"], BASE, namespace),
+    ]
+    (inspect,) = engine.execs
+    assert inspect.id == target
+    assert inspect.args[5:] == (
+        namespace,
+        f"{short}/",
+        f"host:{short}/same:{BASE}",
+        f"branch:{short}/work",
+        f"branch:{short}/same",
+    )
+    assert inspect.input == "BUNDLE"
+
+
+def test_sync_from_another_instance_refusals(project: Project, harness: Harness, tmp_path: Path) -> None:
+    app = App(FakeEngine(), Store(tmp_path / "state"), FakeGit())
+    source = app.new(project, harness, no_config=True)
+    target = app.new(project, harness, no_config=True)
+    with pytest.raises(DevboxError, match="name the branches"):
+        app.sync(running(target), [], source=source)
+    with pytest.raises(DevboxError, match="itself"):
+        app.sync(running(target), ["work"], source=target)
+    metadata = app.store.metadata(source)
+    metadata["root"] = str(tmp_path / "elsewhere")
+    (app.store.directory(source) / "metadata.json").write_text(json.dumps(metadata))
+    with pytest.raises(DevboxError, match="different project"):
+        app.sync(running(target), ["work"], source=source)
+
+
 def test_sync_inspects_plans_and_applies_in_the_guest(project: Project, harness: Harness, tmp_path: Path) -> None:
     engine = FakeEngine()
     repository = FakeGit()
@@ -335,11 +431,12 @@ def test_sync_inspects_plans_and_applies_in_the_guest(project: Project, harness:
     assert report[0].startswith("Last devbox sync, ") and report[0].endswith(f" of {project.workspace}:")
     assert report[1:] == lines
     # Defaults to the branch the instance started from.
-    assert repository.calls == [("bundle", project.root, ["main"], BASE)]
+    assert repository.calls == [("bundle", project.root, ["main"], BASE, "refs/heads/")]
     inspect, apply = engine.execs
     workspace = str(project.workspace)
     arguments = inspect_arguments(repository.delivery, ["main"], rewrites)
-    assert (inspect.args, inspect.input) == (("sh", "-c", INSPECT, "sh", workspace, *arguments), "BUNDLE")
+    expected = ("sh", "-c", INSPECT, "sh", workspace, *HOST_BRANCHES, *arguments)
+    assert (inspect.args, inspect.input) == (expected, "BUNDLE")
     moves = (f"reset:feature:{LOCAL}:{NEW}", f"update:main:{LOCAL}:{HOST}")
     assert apply.args == ("sh", "-c", APPLY, "sh", workspace, *moves)
 

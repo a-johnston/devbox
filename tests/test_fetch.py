@@ -47,6 +47,24 @@ def test_fetch_namespaces_branches_and_flags_watched_paths(repository: Path, clo
     assert git(repository, "rev-parse", "x/plain") == plain
 
 
+def test_copy_fetches_into_the_namespace_without_publishing_branches(repository: Path, clone: Path) -> None:
+    work = commit(clone, "work", {"a": "1"})
+    Git(repository).copy(clone, NAMESPACE)
+    assert git(repository, "rev-parse", f"{NAMESPACE}work") == work
+    assert set(refs(repository, "refs/heads/")) == {"refs/heads/main"}
+    git(clone, "switch", "-q", "main")
+    git(clone, "branch", "-D", "work")
+    Git(repository).copy(clone, NAMESPACE)
+    assert set(refs(repository, NAMESPACE)) == {f"{NAMESPACE}main"}
+
+
+def test_copy_refuses_a_redirected_git_directory(repository: Path, tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo/.git").symlink_to(repository / ".git")
+    with pytest.raises(DevboxError, match="not a repository clone"):
+        Git(repository).copy(tmp_path / "repo", NAMESPACE)
+
+
 def test_compare_measures_a_tip_against_the_host_head(repository: Path, clone: Path) -> None:
     # The clone predates a landed ancestor and a host-only commit; only unlanded work counts.
     landed = commit(clone, "main", {".devbox/Containerfile": "FROM prior\n"})

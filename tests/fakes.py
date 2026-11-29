@@ -49,6 +49,9 @@ class FakeRepository(Repository):
     def identity(self) -> dict[str, str]:
         return self.state.author
 
+    def copy(self, clone: Path, namespace: str) -> None:
+        self.state.calls.append(("copy", self.path, clone, namespace))
+
     def fetch(self, clone: Path, namespace: str, watched: Sequence[str], *, branch_prefix: str) -> list[Fetched]:
         self.state.calls.append(("fetch", self.path, clone, namespace, list(watched), branch_prefix))
         return list(self.state.fetched)
@@ -63,8 +66,8 @@ class FakeRepository(Repository):
             raise self.state.landed
         return self.state.landed
 
-    def bundle(self, branches: Sequence[str], base: str) -> Delivery:
-        self.state.calls.append(("bundle", self.path, list(branches), base))
+    def bundle(self, branches: Sequence[str], base: str, *, namespace: str = "refs/heads/") -> Delivery:
+        self.state.calls.append(("bundle", self.path, list(branches), base, namespace))
         return self.state.delivery
 
 

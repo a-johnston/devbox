@@ -16,7 +16,7 @@ synced back to the host with `devbox fetch/review/land` and to devbox instances 
 Clone this repo and install with:
 
 ```sh
-uv tool install --editable .
+uv tool install .
 ```
 
 ## Use

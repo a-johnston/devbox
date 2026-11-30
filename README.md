@@ -11,7 +11,7 @@ synced back to the host with `devbox fetch/review/land` and to devbox instances 
 - Optionally [fzf](https://github.com/junegunn/fzf) for interactive commands
 - Container engine
   - macos: [container](https://github.com/apple/container)
-  - linux: [podman](https://wiki.archlinux.org/title/Podman) (rootless, shared kernel, https://github.com/containers/crun/issues/2090)
+  - linux: [podman](https://wiki.archlinux.org/title/Podman) (shared kernel, https://github.com/containers/crun/issues/2090)
 
 Clone this repo and install with:
 

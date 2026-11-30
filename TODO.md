@@ -1,3 +1,4 @@
 - Network hardening: public internet by default, local network only when configured
+- `host_address` for podman backend
 - VCS interface built out from `devbox/repository.py`
 - krun for Podman: revisit once crun/libkrun ship exec support (containers/crun#2090); Devbox refuses a krun default runtime until then
